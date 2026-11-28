@@ -1425,8 +1425,9 @@ void insert_macs_from_file() {
     fp = fopen("/tmp/dawn_mac_list", "r");
     if (fp == NULL)
     {
-        dawnlog_error("Failed opening MAC list file - quitting!\n");
-        exit(EXIT_FAILURE);
+        // Nothing has been added yet, e.g. on a fresh boot
+        dawnlog_info("No MAC list file, starting with an empty list\n");
+        return;
     }
 
     dawn_regmem(fp);
