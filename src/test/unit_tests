@@ -9,3 +9,4 @@ pass      crypto-pad
 pass      probe-zeroed
 pass      audit-threads
 pass      audit-signal
+pass      macfile-missing

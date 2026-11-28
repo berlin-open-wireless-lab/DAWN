@@ -196,6 +196,16 @@ static int audit_signal(void)
 }
 #endif
 
+// A missing MAC list is an empty list, not a reason to exit
+static int macfile_missing(void)
+{
+    if (access("/tmp/dawn_mac_list", F_OK) == 0)
+        return result(1, "macfile-missing: skipped, /tmp/dawn_mac_list exists");
+
+    insert_macs_from_file();
+    return result(mac_set == NULL, "macfile-missing: start without a MAC list");
+}
+
 static const struct {
     const char *name;
     int (*fn)(void);
@@ -204,6 +214,7 @@ static const struct {
     { "probe-zeroed", probe_zeroed },
     { "audit-threads", audit_threads },
     { "audit-signal", audit_signal },
+    { "macfile-missing", macfile_missing },
 };
 
 int main(int argc, char **argv)

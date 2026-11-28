@@ -11,7 +11,7 @@ pass      udp-zero
 pass      udp-big 20000 0
 pass      udp-big 20000 1
 pass      udp-garbage
-xfail:F19 udp-sendfail
+pass      udp-sendfail
 pass      tcp-unterminated
 pass      tcp-enc-short
 pass      tcp-valid 0
