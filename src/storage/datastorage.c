@@ -967,7 +967,7 @@ probe_entry* probe_array_update_rssi(struct dawn_mac client_addr, ap* connected_
     }
 
     dawn_mutex_require(&probe_array_mutex);
-    probe_entry* probe_req_new = dawn_malloc(sizeof(probe_entry));
+    probe_entry* probe_req_new = dawn_calloc(1, sizeof(probe_entry));
     probe_entry* probe_req_updated = NULL;
 
     if (probe_req_new) {

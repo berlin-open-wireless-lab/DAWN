@@ -296,10 +296,10 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
     }
     else
     {
-        beacon_rep = dawn_malloc(sizeof(probe_entry));
+        beacon_rep = dawn_calloc(1, sizeof(probe_entry));
         if (beacon_rep == NULL)
         {
-            dawnlog_error("dawn_malloc of BEACON failed!\n");
+            dawnlog_error("dawn_calloc of BEACON failed!\n");
         }
         else
         {

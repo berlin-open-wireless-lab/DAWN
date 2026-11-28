@@ -8,9 +8,12 @@
 #include <string.h>
 #include <gcrypt.h>
 
+#include <libubox/blobmsg.h>
+
 #include "crypto.h"
 #include "datastorage.h"
 #include "memory_utils.h"
+#include "msghandler.h"
 #include "utils.h"
 
 static const char key[] = "Niiiiiiiiiiiiiik";
@@ -53,11 +56,50 @@ static int crypto_pad(void)
     return result(!memcmp(plain, "abc", 4) && zeros, "crypto-pad: padding is zeros");
 }
 
+// Probe entries must not carry uninitialised fields, which are sent to
+// peers or evaluated later.  AddressSanitizer fills new allocations with
+// 0xbe, so leftovers show up as non-zero.
+static int probe_fields_zero(probe_entry *p)
+{
+    return mac_is_equal_bb(p->target_addr, dawn_mac_null) &&
+           p->max_supp_datarate == 0 && p->min_supp_datarate == 0 && p->deny_counter == 0;
+}
+
+static int probe_zeroed(void)
+{
+    init_mutex();
+
+    // A synthetic entry from the station's RSSI
+    ap a = { .freq = 5180 };
+    struct dawn_mac client = { .u8 = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 } };
+
+    a.bssid_addr.u8[5] = 1;
+    pthread_mutex_lock(&probe_array_mutex);
+    probe_entry *p = probe_array_update_rssi(client, &a, -60, false);
+    int rssi_ok = p && probe_fields_zero(p);
+    pthread_mutex_unlock(&probe_array_mutex);
+
+    // A probe request from hostapd or a peer
+    struct blob_buf b = { 0 };
+    blob_buf_init(&b, 0);
+    blobmsg_add_string(&b, "bssid", "AA:BB:CC:DD:EE:01");
+    blobmsg_add_string(&b, "address", "11:22:33:44:55:66");
+    blobmsg_add_string(&b, "target", "AA:BB:CC:DD:EE:01");
+    p = parse_to_probe_req(b.head);
+    int probe_ok = p && p->max_supp_datarate == 0 && p->min_supp_datarate == 0 && p->deny_counter == 0;
+    dawn_free(p);
+    blob_buf_free(&b);
+
+    printf("from RSSI: %s, from PROBE: %s\n", rssi_ok ? "zeroed" : "NOT zeroed", probe_ok ? "zeroed" : "NOT zeroed");
+    return result(rssi_ok && probe_ok, "probe-zeroed: new probe entries are zeroed");
+}
+
 static const struct {
     const char *name;
     int (*fn)(void);
 } tests[] = {
     { "crypto-pad", crypto_pad },
+    { "probe-zeroed", probe_zeroed },
 };
 
 int main(int argc, char **argv)
