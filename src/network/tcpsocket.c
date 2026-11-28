@@ -14,7 +14,7 @@
 #define STR_QUOTE(x) STR_EVAL(x)
 
 #define HEADER_SIZE sizeof(uint32_t)
-#define MAX_MSG_LEN (1024 * 1024)
+#define MAX_MSG_LEN (256 * 1024)
 #define PING_STR "ping"
 #define PONG_STR "pong"
 #define PING_SIZE (strlen(PING_STR)+1)
@@ -73,6 +73,8 @@ static void client_close(struct ustream *s) {
     struct client *cl = container_of(s, struct client, s.stream);
 
     dawnlog_warning("Connection closed\n");
+    dawn_free(cl->str);
+    cl->str = NULL;
     ustream_free(s);
     dawn_unregmem(s);
     close(cl->s.fd.fd);
@@ -137,7 +139,8 @@ static void client_read_cb(struct ustream *s, int bytes) {
             cl->str = dawn_malloc(HEADER_SIZE);
             if (!cl->str) {
                 dawnlog_error("not enough memory (" STR_QUOTE(__LINE__) ")\n");
-                break;
+                client_close(s);
+                return;
             }
 
             uint32_t avail_len = ustream_pending_data(s, false);
@@ -152,9 +155,8 @@ static void client_read_cb(struct ustream *s, int bytes) {
             if (ustream_read(s, cl->str, HEADER_SIZE) != HEADER_SIZE) // read msg length bytes
             {
                 dawnlog_error("msg length read failed\n");
-                dawn_free(cl->str);
-                cl->str = NULL;
-                break;
+                client_close(s);
+                return;
             }
 
             cl->curr_len += HEADER_SIZE;
@@ -167,13 +169,13 @@ static void client_read_cb(struct ustream *s, int bytes) {
             }
 
             // On failure, dawn_realloc returns a null pointer. The original pointer str
-            // remains valid and may need to be deallocated.
-            char *str_tmp = dawn_realloc(cl->str, cl->final_len);
+            // remains valid and is freed by client_close().
+            // One byte more than the frame, for a terminator.
+            char *str_tmp = dawn_realloc(cl->str, cl->final_len + 1);
             if (!str_tmp) {
                 dawnlog_error("not enough memory (%" PRIu32 " @ " STR_QUOTE(__LINE__) ")\n", cl->final_len);
-                dawn_free(cl->str);
-                cl->str = NULL;
-                break;
+                client_close(s);
+                return;
             }
 
             cl->str = str_tmp;
@@ -219,18 +221,26 @@ static void client_read_cb(struct ustream *s, int bytes) {
                 goto process_done;
             }
 
+            cl->str[cl->final_len] = '\0';
+
             if (network_config.use_symm_enc) {
+                // gcrypt_decrypt_msg() rejects a length that is not a whole number of cipher blocks
                 char *dec = gcrypt_decrypt_msg(cl->str + HEADER_SIZE, cl->final_len - HEADER_SIZE);//len of str is final_len
                 if (!dec) {
-                    dawnlog_error("not enough memory (" STR_QUOTE(__LINE__) ")\n");
-                    dawn_free(cl->str);
-                    cl->str = NULL;
-                    break;
+                    dawnlog_error("Cannot decrypt message, closing connection\n");
+                    client_close(s);
+                    return;
                 }
                 handle_network_msg(dec);
                 dawn_free(dec);
                 dec = NULL;
             } else {
+                // send_tcp() includes the terminator; anything else is not a DAWN peer
+                if (cl->str[cl->final_len - 1] != '\0') {
+                    dawnlog_error("Unterminated message, closing connection\n");
+                    client_close(s);
+                    return;
+                }
                 handle_network_msg(cl->str + HEADER_SIZE);//len of str is final_len
             }
 
@@ -552,6 +562,17 @@ int add_tcp_connection(char *ipv4, int port) {
     return add_tcp_connection_list(addrs, 1, port);
 }
 
+// Peers close the connection on a frame longer than MAX_MSG_LEN, so drop
+// such a message here instead of losing the connection on every send
+static int tcp_frame_too_long(size_t final_len) {
+    if (final_len <= MAX_MSG_LEN)
+        return 0;
+
+    dawnlog_error("Not sending a sync message of %zu bytes, peers accept at most %d\n",
+        final_len, MAX_MSG_LEN);
+    return 1;
+}
+
 void send_tcp(char *msg) {
     dawnlog_debug_func("Entering...");
 
@@ -565,6 +586,11 @@ void send_tcp(char *msg) {
         char *enc = gcrypt_encrypt_msg(msg, msglen, &length_enc);
         if (!enc){
             dawnlog_error("Ustream error: not enough memory (" STR_QUOTE(__LINE__) ")\n");
+            return;
+        }
+
+        if (tcp_frame_too_long(length_enc + HEADER_SIZE)) {
+            dawn_free(enc);
             return;
         }
 
@@ -606,6 +632,9 @@ void send_tcp(char *msg) {
         enc = NULL;
     } else {
         size_t msglen = strlen(msg) + 1;
+        if (tcp_frame_too_long(msglen + HEADER_SIZE))
+            return;
+
         uint32_t final_len = msglen + sizeof(final_len);
         char *final_str = dawn_malloc(final_len);
         if (!final_str){

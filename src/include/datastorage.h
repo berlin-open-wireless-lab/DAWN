@@ -84,6 +84,7 @@ struct probe_metric_s {
     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
     int kicking;
     int kicking_threshold;
+    int steer_holddown; // kick_clients()
     int duration;
     int rrm_mode_mask;
     int rrm_mode_order[__RRM_BEACON_RQST_MODE_MAX];
@@ -259,6 +260,7 @@ typedef struct client_s {
     uint8_t wps; // TODO: Never evaluated?
     uint8_t mfp; // TODO: Never evaluated?
     time_t time; // remove_old...entries
+    time_t connected_since; // kick_clients(): time of the first entry for this BSSID
     uint32_t aid; // TODO: Never evaluated?
     uint32_t kick_count; // kick_clients()
     uint8_t rrm_enabled_capa; //the first byte is enough

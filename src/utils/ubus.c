@@ -296,10 +296,10 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
     }
     else
     {
-        beacon_rep = dawn_malloc(sizeof(probe_entry));
+        beacon_rep = dawn_calloc(1, sizeof(probe_entry));
         if (beacon_rep == NULL)
         {
-            dawnlog_error("dawn_malloc of BEACON failed!\n");
+            dawnlog_error("dawn_calloc of BEACON failed!\n");
         }
         else
         {
@@ -1514,7 +1514,10 @@ int parse_add_mac_to_file(struct blob_attr *msg) {
     {
         dawnlog_debug("Iteration through MAC-list\n");
         struct dawn_mac addr;
-        hwaddr_aton(blobmsg_data(attr), addr.u8);
+        if (blobmsg_type(attr) != BLOBMSG_TYPE_STRING || hwaddr_aton(blobmsg_data(attr), addr.u8)) {
+            dawnlog_warning("Skipping malformed entry in MAC list\n");
+            continue;
+        }
 
         // Returns item if it was new and added
         if (insert_to_maclist(addr)) {
@@ -2157,20 +2160,9 @@ int build_network_overview(struct blob_buf *b) {
         }
         blobmsg_add_u8(b, "local", local_ap);
 
-        char *nr;
-        nr = blobmsg_alloc_string_buffer(b, "neighbor_report", NEIGHBOR_REPORT_LEN);
-        strcpy(nr, m->neighbor_report);
-        blobmsg_add_string_buffer(b);
-
-        char *iface;
-        iface = blobmsg_alloc_string_buffer(b, "iface", MAX_INTERFACE_NAME);
-        sprintf(iface, "%s", m->iface);
-        blobmsg_add_string_buffer(b);
-
-        char *hostname;
-        hostname = blobmsg_alloc_string_buffer(b, "hostname", HOST_NAME_MAX);
-        sprintf(hostname, "%s", m->hostname);
-        blobmsg_add_string_buffer(b);
+        blobmsg_add_string(b, "neighbor_report", m->neighbor_report);
+        blobmsg_add_string(b, "iface", m->iface);
+        blobmsg_add_string(b, "hostname", m->hostname);
 
         // TODO: Could optimise this by exporting search func, but not a core process
         dawn_mutex_require(&client_array_mutex);
@@ -2181,12 +2173,7 @@ int build_network_overview(struct blob_buf *b) {
             client_list = blobmsg_open_table(b, client_mac_buf);
 
             if (strlen(k->signature) != 0)
-            {
-                char* s;
-                s = blobmsg_alloc_string_buffer(b, "signature", 1024);
-                sprintf(s, "%s", k->signature);
-                blobmsg_add_string_buffer(b);
-            }
+                blobmsg_add_string(b, "signature", k->signature);
             blobmsg_add_u8(b, "ht", k->ht);
             blobmsg_add_u8(b, "vht", k->vht);
 

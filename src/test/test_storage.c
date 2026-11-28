@@ -20,14 +20,24 @@ int pthread_mutex_trylock(pthread_mutex_t* m)
     return EBUSY;  // Tell SUT that it was locked, so no errors, warnings, etc
 }
 
+// Entries of the last local neighbor report, checked by expect_nr
+static int nr_entries = 0;
+
 void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
     printf("ubus_set_nr_from_clients() was called...\n");
+
+    nr_entries = 0;
+    for (; ap_list; ap_list = ap_list->next)
+        nr_entries++;
 }
 
 
 // Calls of the stubs below, checked and reset by expect_btm / expect_beacon_requests
 static int btm_requests = 0;
 static int beacon_requests = 0;
+
+// Whether a client follows a BSS transition request (btm_moves 0|1)
+static bool btm_moves = true;
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id)
 {
@@ -50,7 +60,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
     printf("bss_transition_request() was called...\n");
     btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (neighbor_list != NULL && btm_moves)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client* mc = client_array_get_client(client_addr);
@@ -77,8 +87,9 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
 int ret = 0;
 
     printf("wnm_disassoc_imminent() was called...\n");
+    btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (neighbor_list != NULL && btm_moves)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client *mc = client_array_get_client(client_addr);
@@ -696,6 +707,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_auth_reason=", 17)) load_int(&dawn_metric.deny_auth_reason, fn + 17);
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
+                else if (!strncmp(fn, "steer_holddown=", 15)) load_int(&dawn_metric.steer_holddown, fn + 15);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
                 else if (!strncmp(fn, "set_hostapd_nr=", 15)) load_int(&dawn_metric.set_hostapd_nr, fn + 15);
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
@@ -1002,6 +1014,99 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     send_beacon_requests(target_ap, host_ap, 0);
             }
         }
+        else if (strcmp(*argv, "probe_insert") == 0)
+        {
+            // probe_insert client=<mac> bssid=<mac> [signal=N] [rcpi=N] [freq=N] [beacon=1]
+            // Store a PROBE (or with beacon=1 a BEACON report) at the current
+            // faketime the way the hostapd handlers do, through
+            // insert_to_probe_array(), so that an existing entry is updated.
+            probe_entry *pr0 = dawn_calloc(1, sizeof(probe_entry));
+            uint32_t beacon = 0;
+
+            pr0->rcpi = -1;
+            pr0->rsni = -1;
+
+            args_required = 1;
+            while (ret == 0 && curr_arg + args_required < argc)
+            {
+                char* fn = *(argv + args_required);
+
+                if (!strncmp(fn, "client=", 7)) hwaddr_aton(fn + 7, pr0->client_addr.u8);
+                else if (!strncmp(fn, "bssid=", 6)) hwaddr_aton(fn + 6, pr0->bssid_addr.u8);
+                else if (!strncmp(fn, "signal=", 7)) load_u32(&pr0->signal, fn + 7);
+                else if (!strncmp(fn, "rcpi=", 5)) load_u32(&pr0->rcpi, fn + 5);
+                else if (!strncmp(fn, "freq=", 5)) load_u32(&pr0->freq, fn + 5);
+                else if (!strncmp(fn, "beacon=", 7)) load_u32(&beacon, fn + 7);
+                else {
+                    printf("ERROR: probe_insert, but don't recognise assignment \"%s\"\n", fn);
+                    ret = 1;
+                }
+
+                if (ret == 0)
+                    args_required++;
+            }
+
+            if (ret == 0 && insert_to_probe_array(pr0, true, beacon != 0, faketime) == pr0)
+                pr0 = NULL;
+            dawn_free(pr0);
+        }
+        else if (strcmp(*argv, "expect_probe") == 0)
+        {
+            // expect_probe <client> <bssid> <0|1> [counter]: whether that probe
+            // entry exists, and its probe counter
+            args_required = 4;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+                struct dawn_mac bssid_mac;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+                hwaddr_aton(argv[2], bssid_mac.u8);
+
+                probe_entry *pr0 = probe_array_get_entry(client_mac, bssid_mac);
+                int present = pr0 != NULL;
+                int expected = atoi(argv[3]) != 0;
+                int ok = present == expected;
+
+                // An optional counter: a fifth word that is not the next command
+                if (curr_arg + 5 <= argc && isdigit((unsigned char)argv[4][0])) {
+                    args_required = 5;
+                    ok = ok && pr0 && pr0->counter == atoi(argv[4]);
+                    printf("expect_probe: %s / %s present=%d counter=%d (expected %d, %s) %s\n", argv[1], argv[2],
+                        present, pr0 ? pr0->counter : -1, expected, argv[4], ok ? "PASS" : "FAIL");
+                }
+                else
+                    printf("expect_probe: %s / %s present=%d (expected %d) %s\n", argv[1], argv[2],
+                        present, expected, ok ? "PASS" : "FAIL");
+
+                if (!ok)
+                    ret = -1;
+            }
+        }
+        else if (strcmp(*argv, "expect_probe_count") == 0)
+        {
+            // expect_probe_count: the probe list counters match the list
+            args_required = 1;
+
+            int nodes = 0, skips = 0;
+            for (probe_entry *i = probe_set.first_probe; i; i = i->next_probe)
+                nodes++;
+            for (probe_entry *i = probe_set.first_probe_skip; i; i = i->next_probe_skip)
+                skips++;
+
+            int ok = nodes == probe_set.node_count && skips == probe_set.skip_count;
+            printf("expect_probe_count: %d entries, node_count %d, %d skip entries, skip_count %d %s\n",
+                nodes, probe_set.node_count, skips, probe_set.skip_count, ok ? "PASS" : "FAIL");
+            if (!ok)
+                ret = -1;
+        }
+        else if (strcmp(*argv, "btm_moves") == 0)
+        {
+            // btm_moves <0|1>: whether clients follow a BSS transition request
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                btm_moves = atoi(argv[1]) != 0;
+        }
         else if (strcmp(*argv, "expect_btm") == 0 || strcmp(*argv, "expect_beacon_requests") == 0)
         {
             // expect_btm <n> / expect_beacon_requests <n>: calls since the last check
@@ -1016,6 +1121,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     ret = -1;
 
                 *count = 0;
+            }
+        }
+        else if (strcmp(*argv, "expect_nr") == 0)
+        {
+            // expect_nr <n>: entries of the last local neighbor report (set_hostapd_nr=2)
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                int expected = atoi(argv[1]);
+
+                printf("expect_nr: %d (expected %d) %s\n", nr_entries, expected, nr_entries == expected ? "PASS" : "FAIL");
+                if (nr_entries != expected)
+                    ret = -1;
+
+                nr_entries = 0;
             }
         }
         else if (strcmp(*argv, "expect_client") == 0)

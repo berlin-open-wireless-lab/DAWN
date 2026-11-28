@@ -1,0 +1,1 @@
+{"method": "probe", "data": "{\"bssid\": \"AA:BB:CC:DD:EE:01\", \"address\": \"11:22:33:44:55:66\", \"target\": \"AA:BB:CC:DD:EE:01\", \"signal\": -60, \"freq\": 5180, \"ht_capabilities\": 1, \"vht_capabilities\": 1}"}

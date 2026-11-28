@@ -142,7 +142,10 @@ malloc(), free(), etc.  These help ensure that memory allocation is
 managed correctly by building a list of resources that have been allocated
 but not released.
 
-While DAWN is running sending a HUP signal to the process will generate a
+The list is only kept when DAWN is built with the CMake option
+DAWN_MEMORY_AUDITING (off by default), because it costs a list walk on
+every allocation; otherwise the wrappers are the plain C functions.  With
+the option, sending a HUP signal to the running process will generate a
 list of currently allocated blocks in the system log, visible with logread.
 
 In a small network only a few tens of blocks are needed.  A longer list
@@ -180,7 +183,33 @@ test_storage, but these haven't necessarily been maintained as the code
 has evolved from when they were originally written.
 
 The scripts listed in src/test/run_tests.sh check their own results
-(commands like chan2freq and expect_* report PASS / FAIL) and can be run
-with:
+(commands like chan2freq and expect_* report PASS / FAIL).
 
-    src/test/run_tests.sh <path to test_storage> [log directory]
+### Host Tests
+The sync message handling and the network transports are tested on a
+normal Linux machine, without an OpenWrt SDK.  src/test/host-deps.sh
+fetches and builds pinned versions of libubox, libubus and libuci (and the
+iwinfo headers) into build/host-deps; it needs git, cmake, a C compiler and
+the json-c and libgcrypt development files.  src/test/host-build.sh then
+builds the tests into build/host-tests, with AddressSanitizer and
+UndefinedBehaviorSanitizer by default (--san thread for ThreadSanitizer),
+and checks that every daemon source compiles with the warning flags of the
+real build:
+
+    src/test/host-deps.sh
+    src/test/host-build.sh
+    src/test/run_tests.sh build/host-tests [log directory]
+
+Besides the test_storage scripts this runs:
+- test_msg with each sync message in src/test/messages (written by
+  generate.py there; expected results in the file expect)
+- test_net with the loopback transport tests listed in src/test/net_tests
+- test_unit with the unit tests listed in src/test/unit_tests
+- test_uci with the config tests listed in src/test/uci_tests, using the
+  real libuci and a temporary config directory, and dawn_host, the daemon
+  built without nl80211
+
+Tests for findings of the review that are not fixed yet are marked
+xfail:<finding> in those lists.  A fix changes the mark to pass; an xfail
+test that passes makes the run fail, so the list cannot go stale.  A
+sanitizer report always counts as a failure.

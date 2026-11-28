@@ -63,31 +63,47 @@ void gcrypt_set_key_and_iv(const char *key, const char *iv) {
 
 // free out buffer after using!
 char *gcrypt_encrypt_msg(char *msg, size_t msg_length, int *out_length) {
-    if (0U != (msg_length & 0xfU))
-        msg_length += 0x10U - (msg_length & 0xfU);
+    size_t padded_length = msg_length;
 
-    char *out = dawn_malloc(msg_length);
-    if (!out){
+    if (0U != (padded_length & 0xfU))
+        padded_length += 0x10U - (padded_length & 0xfU);
+
+    // Pad with zeros: encrypting the rounded length straight from msg would
+    // read past its end and send those bytes to the peers
+    char *in = dawn_calloc(1, padded_length);
+    char *out = dawn_malloc(padded_length);
+    if (!in || !out){
         dawnlog_error("gcry_cipher_encrypt error: not enough memory\n");
+        dawn_free(in);
+        dawn_free(out);
         return NULL;
     }
-    gcry_error_handle = gcry_cipher_encrypt(gcry_cipher_hd, out, msg_length, msg, msg_length);
+    memcpy(in, msg, msg_length);
+
+    gcry_error_handle = gcry_cipher_encrypt(gcry_cipher_hd, out, padded_length, in, padded_length);
+    dawn_free(in);
     if (gcry_error_handle) {
         dawnlog_error("gcry_cipher_encrypt failed:  %s/%s\n",
                 gcry_strsource(gcry_error_handle),
                 gcry_strerror(gcry_error_handle));
+        dawn_free(out);
         return NULL;
     }
-    *out_length = msg_length;
+    *out_length = padded_length;
     return out;
 }
 
 // free out buffer after using!
 char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
-    if (0U != (msg_length & 0xfU))
-        msg_length += 0x10U - (msg_length & 0xfU);
+    // Ciphertext is always a whole number of blocks.  Rounding the length up
+    // would read past the end of msg.
+    if (msg_length == 0 || (msg_length & 0xfU) != 0) {
+        dawnlog_error("gcry_cipher_decrypt: invalid length %zu\n", msg_length);
+        return NULL;
+    }
 
-    char *out_buffer = dawn_malloc(msg_length);
+    // One byte more than the plaintext, so that it is always terminated
+    char *out_buffer = dawn_malloc(msg_length + 1);
     if (!out_buffer){
         dawnlog_error("gcry_cipher_decrypt error: not enough memory\n");
         return NULL;
@@ -101,6 +117,7 @@ char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
         out_buffer = NULL;
         return NULL;
     }
+    out_buffer[msg_length] = '\0';
     char *out = dawn_malloc(strlen(out_buffer) + 1);
     if (!out){
         dawn_free(out_buffer);

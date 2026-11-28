@@ -245,6 +245,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .kicking = 3,
         //CONFIG-G: kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]
         .kicking_threshold = 20,
+        // CONFIG-G: steer_holddown|Seconds after a client joins an AP before it may be steered away from it. A client that stays after a 802.11v request with disassociation imminent (kicking 1) counts as joining again, so the next request follows at the earliest after this time. Not shared by reload_config.|[60]
+        .steer_holddown = 60,
         // CONFIG-G: min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.
         .min_probe_count = 3,
         // CONFIG-G: use_station_count|Compare connected station counts when considering kicking|[0 = Disabled]; 1 = Enabled
@@ -333,6 +335,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         // True global configuration
         DAWN_SET_CONFIG_INT(ret, global_s, kicking);
         DAWN_SET_CONFIG_INT(ret, global_s, kicking_threshold);
+        DAWN_SET_CONFIG_INT(ret, global_s, steer_holddown);
         DAWN_SET_CONFIG_INT(ret, global_s, min_probe_count);
         DAWN_SET_CONFIG_INT(ret, global_s, use_station_count);
         DAWN_SET_CONFIG_INT(ret, global_s, eval_auth_req);
@@ -534,17 +537,34 @@ int uci_reset()
 {
     dawnlog_debug_func("Entering...");
 
-    struct uci_context *ctx = uci_ctx;
+    // Load into a new context and switch only when that worked.  Unloading
+    // first left uci_pkg pointing at the freed package when the load failed.
+    struct uci_context *ctx = uci_alloc_context();
+    struct uci_package *pkg = NULL;
 
     if (!ctx) {
-        ctx = uci_alloc_context();
-        dawn_regmem(ctx);
-        uci_ctx = ctx;
+        dawnlog_error("Cannot reload the config: out of memory\n");
+        return -1;
     }
-    uci_pkg = uci_lookup_package(ctx, "dawn");
-    uci_unload(uci_ctx, uci_pkg);
-    dawn_unregmem(uci_pkg);
-    uci_load(uci_ctx, "dawn", &uci_pkg);
+
+    ctx->flags &= ~UCI_FLAG_STRICT;
+
+    if (uci_load(ctx, "dawn", &pkg)) {
+        dawnlog_error("Cannot reload the config, keeping the previous one\n");
+        uci_free_context(ctx);
+        return -1;
+    }
+
+    if (uci_ctx) {
+        // Frees the old package as well
+        dawn_unregmem(uci_pkg);
+        uci_free_context(uci_ctx);
+        dawn_unregmem(uci_ctx);
+    }
+
+    uci_ctx = ctx;
+    dawn_regmem(uci_ctx);
+    uci_pkg = pkg;
     dawn_regmem(uci_pkg);
 
     return 0;
