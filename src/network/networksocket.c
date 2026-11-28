@@ -14,14 +14,16 @@
 
 
 /* Network Defines */
-#define MAX_RECV_STRING 2048
+// The largest UDP payload.  A client table of a BSS with a few stations is
+// already larger than the 2048 bytes this used to be.
+#define MAX_RECV_STRING 65536
 
 /* Network Attributes */
 static int sock;
 static struct sockaddr_in addr;
 static const char *ip;
 static unsigned short port;
-static char recv_string[MAX_RECV_STRING + 1];
+static char *recv_string;
 static int recv_string_len;
 static int multicast_socket;
 
@@ -65,8 +67,15 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
 // TODO: Will all messages arrive in a single read? Borrow looping partial read from tcpsocket.c?
 static void* receive_msg_inner(void* args, bool is_enc) {
 
+    recv_string = dawn_malloc(MAX_RECV_STRING + 1);
+    if (!recv_string) {
+        dawnlog_error("Could not allocate the receive buffer, no sync messages will be received!\n");
+        return NULL;
+    }
+
     while (1) {
-        recv_string_len = recvfrom(sock, recv_string, MAX_RECV_STRING, 0, NULL, 0);
+        // MSG_TRUNC: return the real length of a datagram that does not fit
+        recv_string_len = recvfrom(sock, recv_string, MAX_RECV_STRING, MSG_TRUNC, NULL, 0);
 
         //FIXME: Next few lines look a bit mangled, with odd strlen() tests, etc...
         if (recv_string_len < 0) {
@@ -78,6 +87,11 @@ static void* receive_msg_inner(void* args, bool is_enc) {
         // every other bad datagram below is dropped: returning would end
         // this thread and with it all sync reception.
         if (recv_string_len == 0) {
+            continue;
+        }
+
+        if (recv_string_len > MAX_RECV_STRING) {
+            dawnlog_error("Received network error: datagram of %d bytes is too long, dropped\n", recv_string_len);
             continue;
         }
 
