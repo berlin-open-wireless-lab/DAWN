@@ -81,6 +81,11 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             continue;
         }
 
+        // The buffer is reused, so terminate this datagram: an encrypted one
+        // is sent without a terminator, and the tail of a longer earlier
+        // datagram would otherwise be taken as part of it
+        recv_string[recv_string_len] = '\0';
+
         char* final_msg = NULL;
         if (!is_enc)
         {
@@ -88,14 +93,20 @@ static void* receive_msg_inner(void* args, bool is_enc) {
         }
         else
         {
-            size_t gcrypt_max_len = B64_DECODE_LEN(strlen(recv_string));
+            size_t gcrypt_max_len = B64_DECODE_LEN(recv_string_len);
             char* gcrypt_buf = dawn_malloc(gcrypt_max_len);
             if (!gcrypt_buf) {
                 dawnlog_error("Received network error: not enough memory\n");
                 continue;
             }
 
-            size_t gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
+            int gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
+            if (gcrypt_len < 0) {
+                dawnlog_error("Received network error: invalid base64\n");
+                dawn_free(gcrypt_buf);
+                continue;
+            }
+
             final_msg = gcrypt_decrypt_msg(gcrypt_buf, gcrypt_len);
 
             dawn_free(gcrypt_buf);
