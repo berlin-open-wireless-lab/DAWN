@@ -84,10 +84,15 @@ char *gcrypt_encrypt_msg(char *msg, size_t msg_length, int *out_length) {
 
 // free out buffer after using!
 char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
-    if (0U != (msg_length & 0xfU))
-        msg_length += 0x10U - (msg_length & 0xfU);
+    // Ciphertext is always a whole number of blocks.  Rounding the length up
+    // would read past the end of msg.
+    if (msg_length == 0 || (msg_length & 0xfU) != 0) {
+        dawnlog_error("gcry_cipher_decrypt: invalid length %zu\n", msg_length);
+        return NULL;
+    }
 
-    char *out_buffer = dawn_malloc(msg_length);
+    // One byte more than the plaintext, so that it is always terminated
+    char *out_buffer = dawn_malloc(msg_length + 1);
     if (!out_buffer){
         dawnlog_error("gcry_cipher_decrypt error: not enough memory\n");
         return NULL;
@@ -101,6 +106,7 @@ char *gcrypt_decrypt_msg(char *msg, size_t msg_length) {
         out_buffer = NULL;
         return NULL;
     }
+    out_buffer[msg_length] = '\0';
     char *out = dawn_malloc(strlen(out_buffer) + 1);
     if (!out){
         dawn_free(out_buffer);

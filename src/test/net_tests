@@ -12,7 +12,9 @@ xfail:F09 udp-big 20000 0
 xfail:F09 udp-big 20000 1
 xfail:F07 udp-garbage
 xfail:F19 udp-sendfail
-xfail:F06 tcp-unterminated
-xfail:F06 tcp-enc-short
+pass      tcp-unterminated
+pass      tcp-enc-short
 pass      tcp-valid 0
 pass      tcp-valid 1
+pass      tcp-send-big 0
+pass      tcp-send-big 1

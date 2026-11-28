@@ -391,6 +391,40 @@ static void tcp_valid(int enc)
     result(open == 1 && delivered() == 1 && last_equals(m), what);
 }
 
+// send_tcp() must not send a frame longer than the receiver accepts: the
+// receiver would close the connection, and the next message would be lost
+static void send_big_cb(struct uloop_timeout *t)
+{
+    char *huge = make_msg(300 * 1024, 'H');
+    send_tcp(huge);
+    free(huge);
+    send_tcp("{\"after\":\"big\"}");
+}
+
+static void tcp_send_big(int enc)
+{
+    crypto_setup(enc);
+    network_config.tcp_local = 0;
+
+    int port = free_port(SOCK_STREAM);
+    char ip[] = "127.0.0.1";
+
+    uloop_init();
+    if (run_server(ip, port) || add_tcp_connection(ip, port))
+        exit(2);
+
+    struct uloop_timeout send = { .cb = send_big_cb };
+    struct uloop_timeout stop = { .cb = stop_loop };
+    uloop_timeout_set(&send, 300);
+    uloop_timeout_set(&stop, 1300);
+    uloop_run();
+
+    char what[96];
+    snprintf(what, sizeof(what), "tcp-send-big enc=%d: delivered=%d, message after the big one %s", enc,
+             delivered(), last_equals("{\"after\":\"big\"}") ? "arrived" : "lost");
+    result(delivered() == 1 && last_equals("{\"after\":\"big\"}"), what);
+}
+
 int main(int argc, char **argv)
 {
     const char *sc = argc > 1 ? argv[1] : "";
@@ -417,8 +451,11 @@ int main(int argc, char **argv)
         tcp_enc_short();
     else if (!strcmp(sc, "tcp-valid"))
         tcp_valid(a2);
+    else if (!strcmp(sc, "tcp-send-big"))
+        tcp_send_big(a2);
 
     fprintf(stderr, "usage: %s udp-stale <enc> | udp-zero | udp-big <len> <enc> | udp-garbage |\n"
-                    "       udp-sendfail | tcp-unterminated | tcp-enc-short | tcp-valid <enc>\n", argv[0]);
+                    "       udp-sendfail | tcp-unterminated | tcp-enc-short | tcp-valid <enc> |\n"
+                    "       tcp-send-big <enc>\n", argv[0]);
     return 2;
 }
