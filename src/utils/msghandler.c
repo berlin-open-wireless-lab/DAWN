@@ -176,10 +176,10 @@ probe_entry *parse_to_probe_req(struct blob_attr* msg) {
 
     dawnlog_debug_func("Entering...");
 
-    probe_entry* prob_req = dawn_malloc(sizeof(probe_entry));
+    probe_entry* prob_req = dawn_calloc(1, sizeof(probe_entry));
     if (prob_req == NULL)
     {
-        dawnlog_error("dawn_malloc of probe_entry failed!\n");
+        dawnlog_error("dawn_calloc of probe_entry failed!\n");
         return NULL;
     }
 

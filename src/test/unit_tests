@@ -6,3 +6,4 @@
 # <id> is the finding ID that the fixing commit names.  A passing xfail is an
 # error, so the fix commit must change its status to "pass".
 pass      crypto-pad
+pass      probe-zeroed
