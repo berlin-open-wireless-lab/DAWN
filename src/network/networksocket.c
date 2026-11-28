@@ -27,7 +27,7 @@ static char *recv_string;
 static int recv_string_len;
 static int multicast_socket;
 
-static pthread_mutex_t send_mutex;
+static pthread_mutex_t send_mutex = PTHREAD_MUTEX_INITIALIZER;
 
 void *receive_msg(void *args);
 
@@ -174,7 +174,7 @@ int send_string(char *msg, bool is_enc) {
         if (!gcrypt_buf) {
             dawnlog_error("sendto() error: not enough memory\n");
             dawn_mutex_unlock(&send_mutex);
-            exit(EXIT_FAILURE);
+            return -1;
         }
 
         size_t b64_max_len = B64_ENCODE_LEN(gcrypt_len);
@@ -184,7 +184,7 @@ int send_string(char *msg, bool is_enc) {
             dawn_free(gcrypt_buf);
             gcrypt_buf = NULL;
             dawn_mutex_unlock(&send_mutex);
-            exit(EXIT_FAILURE);
+            return -1;
         }
 
         // very important to use actual length of string because of '\0' in encrypted msg
@@ -200,14 +200,15 @@ int send_string(char *msg, bool is_enc) {
         0,
         (struct sockaddr*)&addr,
         sizeof(addr)) < 0) {
+        // A network that is down for a moment, or a message too long for a
+        // datagram, loses this message, not the daemon and all its state
         dawnlog_perror("sendto()");
 
-        // Tidy up probbaly unnecessary if we're exiting, but...
         if (is_enc)
             dawn_free(final_msg);
         dawn_mutex_unlock(&send_mutex);
 
-        exit(EXIT_FAILURE);
+        return -1;
     }
 
     if (is_enc)
