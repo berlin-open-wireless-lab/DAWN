@@ -2160,20 +2160,9 @@ int build_network_overview(struct blob_buf *b) {
         }
         blobmsg_add_u8(b, "local", local_ap);
 
-        char *nr;
-        nr = blobmsg_alloc_string_buffer(b, "neighbor_report", NEIGHBOR_REPORT_LEN);
-        strcpy(nr, m->neighbor_report);
-        blobmsg_add_string_buffer(b);
-
-        char *iface;
-        iface = blobmsg_alloc_string_buffer(b, "iface", MAX_INTERFACE_NAME);
-        sprintf(iface, "%s", m->iface);
-        blobmsg_add_string_buffer(b);
-
-        char *hostname;
-        hostname = blobmsg_alloc_string_buffer(b, "hostname", HOST_NAME_MAX);
-        sprintf(hostname, "%s", m->hostname);
-        blobmsg_add_string_buffer(b);
+        blobmsg_add_string(b, "neighbor_report", m->neighbor_report);
+        blobmsg_add_string(b, "iface", m->iface);
+        blobmsg_add_string(b, "hostname", m->hostname);
 
         // TODO: Could optimise this by exporting search func, but not a core process
         dawn_mutex_require(&client_array_mutex);
@@ -2184,12 +2173,7 @@ int build_network_overview(struct blob_buf *b) {
             client_list = blobmsg_open_table(b, client_mac_buf);
 
             if (strlen(k->signature) != 0)
-            {
-                char* s;
-                s = blobmsg_alloc_string_buffer(b, "signature", 1024);
-                sprintf(s, "%s", k->signature);
-                blobmsg_add_string_buffer(b);
-            }
+                blobmsg_add_string(b, "signature", k->signature);
             blobmsg_add_u8(b, "ht", k->ht);
             blobmsg_add_u8(b, "vht", k->vht);
 

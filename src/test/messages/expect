@@ -13,9 +13,9 @@ pass      04_clients_no_ht aps=1
 pass      05_uci_version_only uci_sets=0
 pass      06_uci_valid
 pass      07_uci_long_rrm_mode uci_sets=0
-xfail:F05 08_clients_long_iface_hostname aps=0 clients=0
+pass      08_clients_long_iface_hostname aps=0 clients=0
 pass      09_clients_empty_rrm aps=1 clients=1 rrm=0
-xfail:F05 10_clients_long_signature aps=1 clients=1
+pass      10_clients_long_signature aps=1 clients=1
 pass      11_setprobe_missing_fields probes=0
 pass      12_clients_bad_station_name aps=1 clients=0
 pass      13_uci_band_option_missing uci_sets=0

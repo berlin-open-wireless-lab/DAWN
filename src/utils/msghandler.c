@@ -455,9 +455,10 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
         }
     }
 
-    // copy signature
+    // copy signature, truncated if necessary: it is only shown, never evaluated
     if (tb[CLIENT_SIGNATURE]) {
-        strncpy(client_entry->signature, blobmsg_data(tb[CLIENT_SIGNATURE]), SIGNATURE_LEN * sizeof(char));
+        strncpy(client_entry->signature, blobmsg_data(tb[CLIENT_SIGNATURE]), SIGNATURE_LEN - 1);
+        client_entry->signature[SIGNATURE_LEN - 1] = '\0';
     }
     else
     {
@@ -541,6 +542,13 @@ int parse_to_clients(struct blob_attr* msg) {
             return -1;
         }
 
+        // Linux limits interface and host names well below these sizes
+        if ((tb[CLIENT_TABLE_IFACE] && strlen(blobmsg_get_string(tb[CLIENT_TABLE_IFACE])) >= MAX_INTERFACE_NAME) ||
+            (tb[CLIENT_TABLE_HOSTNAME] && strlen(blobmsg_get_string(tb[CLIENT_TABLE_HOSTNAME])) >= HOST_NAME_MAX)) {
+            dawnlog_warning("Parse of clients message failed: interface or host name too long\n");
+            return -1;
+        }
+
         // Get AP.  Zeroed, so that strings are terminated and fields the
         // message does not set are 0.
         ap *ap_entry = dawn_calloc(1, sizeof(struct ap_s));
@@ -618,14 +626,14 @@ int parse_to_clients(struct blob_attr* msg) {
         }
 
         if (tb[CLIENT_TABLE_IFACE]) {
-            strncpy(ap_entry->iface, blobmsg_get_string(tb[CLIENT_TABLE_IFACE]), MAX_INTERFACE_NAME);
+            strcpy(ap_entry->iface, blobmsg_get_string(tb[CLIENT_TABLE_IFACE]));
         }
         else {
             ap_entry->iface[0] = '\0';
         }
 
         if (tb[CLIENT_TABLE_HOSTNAME]) {
-            strncpy(ap_entry->hostname, blobmsg_get_string(tb[CLIENT_TABLE_HOSTNAME]), HOST_NAME_MAX);
+            strcpy(ap_entry->hostname, blobmsg_get_string(tb[CLIENT_TABLE_HOSTNAME]));
         }
         else {
             ap_entry->hostname[0] = '\0';
