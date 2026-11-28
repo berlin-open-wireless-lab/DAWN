@@ -245,6 +245,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .kicking = 3,
         //CONFIG-G: kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]
         .kicking_threshold = 20,
+        // CONFIG-G: steer_holddown|Seconds after a client joins an AP before it may be steered away from it. A client that stays after a 802.11v request with disassociation imminent (kicking 1) counts as joining again, so the next request follows at the earliest after this time. Not shared by reload_config.|[60]
+        .steer_holddown = 60,
         // CONFIG-G: min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.
         .min_probe_count = 3,
         // CONFIG-G: use_station_count|Compare connected station counts when considering kicking|[0 = Disabled]; 1 = Enabled
@@ -333,6 +335,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         // True global configuration
         DAWN_SET_CONFIG_INT(ret, global_s, kicking);
         DAWN_SET_CONFIG_INT(ret, global_s, kicking_threshold);
+        DAWN_SET_CONFIG_INT(ret, global_s, steer_holddown);
         DAWN_SET_CONFIG_INT(ret, global_s, min_probe_count);
         DAWN_SET_CONFIG_INT(ret, global_s, use_station_count);
         DAWN_SET_CONFIG_INT(ret, global_s, eval_auth_req);

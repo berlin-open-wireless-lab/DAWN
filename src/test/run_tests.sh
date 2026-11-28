@@ -56,7 +56,7 @@ report() {
 for group in $TEST_GROUPS; do
 	case "$group" in
 	storage)
-		for s in ieee80211_freq kick_absolute_rssi; do
+		for s in ieee80211_freq kick_absolute_rssi holddown; do
 			log="$LOGDIR/$s.log"
 			"$BIN/test_storage" -q --script "$DIR/$s.script" > "$log" 2>&1
 			rc=$?

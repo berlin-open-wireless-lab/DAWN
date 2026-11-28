@@ -1,0 +1,82 @@
+# No steering right after a client joins an AP (steer_holddown), and the kick
+# counter starts again after every BSS transition request
+dawn default
+dawn kicking=1 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 steer_holddown=60
+faketime set 1000
+
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=hd neighbors=111111000001
+ap bssid=11:11:11:00:00:02 freq=5500 ssid=hd neighbors=111111000002
+
+# The client joins AP 1, which hears it badly, AP 2 hears it well
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=11:11:11:00:00:02 client=c1:00:00:00:00:01 signal=-50 freq=5500
+
+# 30 s after joining: left alone
+faketime add 30
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 0
+expect_client c1:00:00:00:00:01 11:11:11:00:00:01
+
+# 61 s after joining: steered to AP 2
+faketime add 31
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 1
+expect_client c1:00:00:00:00:01 11:11:11:00:00:02
+
+# A client that ignores the requests (absolute RSSI kick): one request per
+# min_number_to_kick evaluations, not one per evaluation once the count has
+# been reached.  "kick" evaluates again as long as a client was kicked, so
+# here every command after the first is two evaluations and one request.
+dawn kicking=2 min_number_to_kick=2 steer_holddown=0 rssi_center=-70
+btm_moves 0
+ap bssid=22:22:22:00:00:01 freq=5180 ssid=st neighbors=222222000001
+ap bssid=22:22:22:00:00:02 freq=5500 ssid=st neighbors=222222000002
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+probe bssid=22:22:22:00:00:01 client=c2:00:00:00:00:01 signal=-85 freq=5180
+kick 22:22:22:00:00:01 0
+expect_btm 0
+kick 22:22:22:00:00:01 0
+expect_btm 1
+kick 22:22:22:00:00:01 0
+expect_btm 1
+
+# With set_hostapd_nr=2, a client in its hold-down still adds its best
+# candidate to the local neighbor report
+dawn kicking=1 min_number_to_kick=1 steer_holddown=60 set_hostapd_nr=2
+btm_moves 1
+ap bssid=33:33:33:00:00:01 freq=5180 ssid=nr neighbors=333333000001
+ap bssid=33:33:33:00:00:02 freq=5500 ssid=nr neighbors=333333000002
+client client=c3:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
+probe bssid=33:33:33:00:00:01 client=c3:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=33:33:33:00:00:02 client=c3:00:00:00:00:01 signal=-50 freq=5500
+kick 33:33:33:00:00:01 0
+expect_btm 0
+expect_nr 1
+expect_client c3:00:00:00:00:01 33:33:33:00:00:01
+
+# A client that stays after a 802.11v request with disassociation imminent
+# is deleted, and the next client update adds it as joining again: the next
+# request follows steer_holddown after that update at the earliest (see
+# CONFIGURE.md)
+dawn kicking=1 min_number_to_kick=1 steer_holddown=60 set_hostapd_nr=0
+btm_moves 0
+ap bssid=44:44:44:00:00:01 freq=5180 ssid=di neighbors=444444000001
+ap bssid=44:44:44:00:00:02 freq=5500 ssid=di neighbors=444444000002
+client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+probe bssid=44:44:44:00:00:01 client=c4:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=44:44:44:00:00:02 client=c4:00:00:00:00:01 signal=-50 freq=5500
+faketime add 61
+client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+kick 44:44:44:00:00:01 0
+expect_btm 1
+faketime add 30
+client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+kick 44:44:44:00:00:01 0
+expect_btm 0
+faketime add 61
+client client=c4:00:00:00:00:01 bssid=44:44:44:00:00:01 freq=5180
+kick 44:44:44:00:00:01 0
+expect_btm 1

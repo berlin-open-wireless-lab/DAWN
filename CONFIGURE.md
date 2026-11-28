@@ -166,6 +166,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |neighbors|Space separated list of MACS to use in "static" AP Neighbor Report| None|
 |rrm_mode|Preferred order for using Passive, Active or Table 802.11k BEACON information|[PAT] String of 'P', 'A' and / or 'T'|
 |set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients|
+|steer_holddown|Seconds after a client joins an AP before it may be steered away from it. A client that stays after a 802.11v request with disassociation imminent (kicking 1) counts as joining again, so the next request follows at the earliest after this time. Not shared by reload_config.|[60]|
 |use_station_count|Compare connected station counts when considering kicking|[0 = Disabled]; 1 = Enabled|
 
 ## Per Band Metric Parameters

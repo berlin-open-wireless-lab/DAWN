@@ -602,10 +602,22 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         int kick_type = 0;
         int own_score = 0;
 
-        if (mac_find_entry(j->client_addr)) {
+        bool mac_listed = mac_find_entry(j->client_addr);
+        // Leave a client alone right after it joined this AP, which is also
+        // where a kick sent it: what other APs heard of it before is stale
+        bool holddown = !mac_listed && j->time - j->connected_since < dawn_metric.steer_holddown;
+
+        if (mac_listed) {
             dawnlog_info("Client " MACSTR ": Suppressing check due to MAC list entry\n", MAC2STR(j->client_addr.u8));
         }
-        else {
+        else if (holddown) {
+            dawnlog_info("Client " MACSTR ": Joined %d s ago, not steering for %d s after joining\n",
+                MAC2STR(j->client_addr.u8), (int)(j->time - j->connected_since), dawn_metric.steer_holddown);
+        }
+
+        // During the hold-down, still collect the candidates for the local
+        // neighbor report
+        if (!mac_listed && (!holddown || dawn_metric.set_hostapd_nr == 2)) {
             dawn_mutex_require(&probe_array_mutex);
             probe_entry* own_probe = probe_array_get_entry(j->client_addr, kicking_ap->bssid_addr);
 
@@ -633,7 +645,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                 }
             }
            
-            if ((kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
+            if (!holddown && (kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
                 int band = get_band(own_probe->freq);
 
                 // signal is unsigned and 0 if unknown, which used to count as low
@@ -662,8 +674,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             }
         }
 
+        if (holddown) {
+            // Not steering, logged above
+        }
         // better ap available
-        if (kick_type > 0) {
+        else if (kick_type > 0) {
 
             // kick after algorithm decided to kick several times
             // + rssi is changing a lot
@@ -707,6 +722,9 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // here we should send a messsage to set the probe.count for all aps to the min that there is no delay between switching
                         // the hearing map is full...
                         send_set_probe(j->client_addr);
+
+                        // Count again from zero before the next request
+                        j->kick_count = 0;
 
                         // don't deauth station? <- deauth is better!
                         // maybe we can use handovers...
@@ -1372,6 +1390,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         // Swap entries if same BSSID + MAC...
         old_entry = *entry_pos;
         entry->kick_count = old_entry->kick_count;  // TODO: Not sure we need to keep this...
+        entry->connected_since = old_entry->connected_since;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;
@@ -1382,6 +1401,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         dawnlog_debug_func("Adding entry...");
         // ... or add if new
         entry->kick_count = 0;
+        entry->connected_since = expiry;
 
         entry->next_entry_bc = *entry_pos;
         *entry_pos = entry;
@@ -1401,6 +1421,7 @@ client *insert_client_to_array(client *entry, time_t expiry) {
     if (*client_tmp == NULL || !mac_is_equal_bb(entry->bssid_addr, (*client_tmp)->bssid_addr) || !mac_is_equal_bb(entry->client_addr, (*client_tmp)->client_addr)) {
         entry->kick_count = 0;
         entry->time = expiry;
+        entry->connected_since = expiry;
 
         entry->next_entry_bc = *client_tmp;
         *client_tmp = entry;

@@ -20,14 +20,24 @@ int pthread_mutex_trylock(pthread_mutex_t* m)
     return EBUSY;  // Tell SUT that it was locked, so no errors, warnings, etc
 }
 
+// Entries of the last local neighbor report, checked by expect_nr
+static int nr_entries = 0;
+
 void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
     printf("ubus_set_nr_from_clients() was called...\n");
+
+    nr_entries = 0;
+    for (; ap_list; ap_list = ap_list->next)
+        nr_entries++;
 }
 
 
 // Calls of the stubs below, checked and reset by expect_btm / expect_beacon_requests
 static int btm_requests = 0;
 static int beacon_requests = 0;
+
+// Whether a client follows a BSS transition request (btm_moves 0|1)
+static bool btm_moves = true;
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id)
 {
@@ -50,7 +60,7 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
     printf("bss_transition_request() was called...\n");
     btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (neighbor_list != NULL && btm_moves)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client* mc = client_array_get_client(client_addr);
@@ -77,8 +87,9 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
 int ret = 0;
 
     printf("wnm_disassoc_imminent() was called...\n");
+    btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (neighbor_list != NULL && btm_moves)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client *mc = client_array_get_client(client_addr);
@@ -696,6 +707,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_auth_reason=", 17)) load_int(&dawn_metric.deny_auth_reason, fn + 17);
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
+                else if (!strncmp(fn, "steer_holddown=", 15)) load_int(&dawn_metric.steer_holddown, fn + 15);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
                 else if (!strncmp(fn, "set_hostapd_nr=", 15)) load_int(&dawn_metric.set_hostapd_nr, fn + 15);
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
@@ -1002,6 +1014,13 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     send_beacon_requests(target_ap, host_ap, 0);
             }
         }
+        else if (strcmp(*argv, "btm_moves") == 0)
+        {
+            // btm_moves <0|1>: whether clients follow a BSS transition request
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+                btm_moves = atoi(argv[1]) != 0;
+        }
         else if (strcmp(*argv, "expect_btm") == 0 || strcmp(*argv, "expect_beacon_requests") == 0)
         {
             // expect_btm <n> / expect_beacon_requests <n>: calls since the last check
@@ -1016,6 +1035,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     ret = -1;
 
                 *count = 0;
+            }
+        }
+        else if (strcmp(*argv, "expect_nr") == 0)
+        {
+            // expect_nr <n>: entries of the last local neighbor report (set_hostapd_nr=2)
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                int expected = atoi(argv[1]);
+
+                printf("expect_nr: %d (expected %d) %s\n", nr_entries, expected, nr_entries == expected ? "PASS" : "FAIL");
+                if (nr_entries != expected)
+                    ret = -1;
+
+                nr_entries = 0;
             }
         }
         else if (strcmp(*argv, "expect_client") == 0)
