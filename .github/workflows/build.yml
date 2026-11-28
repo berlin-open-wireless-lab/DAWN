@@ -98,10 +98,10 @@ jobs:
       matrix:
         include:
           - san: address
-            tests: storage msg net unit
+            tests: storage msg net unit uci
           - san: address
             audit: --audit
-            tests: storage msg net unit
+            tests: storage msg net unit uci
           - san: thread
             audit: --audit
             tests: net unit

@@ -53,15 +53,24 @@ CORE="$SRC/utils/msghandler.c $SRC/storage/datastorage.c $SRC/utils/utils.c $SRC
       $SRC/utils/memory_utils.c $SRC/utils/ieee80211_utils.c"
 STUBS="$SRC/test/stubs_ubus.c $SRC/test/stubs_uci.c $SRC/test/stubs_iwinfo.c"
 NET="$SRC/network/networksocket.c $SRC/network/broadcastsocket.c $SRC/network/multicastsocket.c
-     $SRC/network/tcpsocket.c $SRC/crypto/crypto.c $SRC/utils/utils.c $SRC/utils/memory_utils.c
-     $SRC/utils/mac_utils.c"
+     $SRC/network/tcpsocket.c $SRC/crypto/crypto.c"
+BASE="$SRC/utils/utils.c $SRC/utils/memory_utils.c $SRC/utils/mac_utils.c"
 
 # test_storage, as in src/CMakeLists.txt
 gcc $CFLAGS -o "$OUT/test_storage" "$SRC/test/test_storage.c" "$SRC/utils/utils.c" "$SRC/utils/mac_utils.c" \
 	"$SRC/utils/memory_utils.c" "$SRC/storage/datastorage.c" "$SRC/utils/ieee80211_utils.c" -lpthread
 
 gcc $CFLAGS -o "$OUT/test_msg" "$SRC/test/test_msg.c" $CORE $STUBS $LIBS
-gcc $CFLAGS -o "$OUT/test_net" "$SRC/test/test_net.c" $NET $LIBS
+gcc $CFLAGS -o "$OUT/test_net" "$SRC/test/test_net.c" $NET $BASE $LIBS
 gcc $CFLAGS -o "$OUT/test_unit" "$SRC/test/test_unit.c" $CORE $STUBS "$SRC/crypto/crypto.c" $LIBS
+
+# The config tests and the daemon itself, with the real libuci reading a test
+# config directory.  dawn_host only lacks nl80211 (stubs_iwinfo.c); without a
+# ubusd it stops after start-up.
+UCI="$SRC/test/uci_confdir_wrap.c -Wl,--wrap=uci_alloc_context -l:libuci.a"
+gcc $CFLAGS -o "$OUT/test_uci" "$SRC/test/test_uci.c" $CORE "$SRC/test/stubs_ubus.c" "$SRC/test/stubs_iwinfo.c" \
+	"$SRC/utils/dawn_uci.c" $UCI $LIBS
+gcc $CFLAGS -o "$OUT/dawn_host" "$SRC/main.c" "$SRC/utils/ubus.c" "$SRC/utils/dawn_uci.c" $CORE $NET \
+	"$SRC/test/stubs_iwinfo.c" -l:libubus.a $UCI $LIBS
 
 echo "Tests built in $OUT ($SAN${AUDIT:+, memory audit})"

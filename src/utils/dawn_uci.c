@@ -534,17 +534,34 @@ int uci_reset()
 {
     dawnlog_debug_func("Entering...");
 
-    struct uci_context *ctx = uci_ctx;
+    // Load into a new context and switch only when that worked.  Unloading
+    // first left uci_pkg pointing at the freed package when the load failed.
+    struct uci_context *ctx = uci_alloc_context();
+    struct uci_package *pkg = NULL;
 
     if (!ctx) {
-        ctx = uci_alloc_context();
-        dawn_regmem(ctx);
-        uci_ctx = ctx;
+        dawnlog_error("Cannot reload the config: out of memory\n");
+        return -1;
     }
-    uci_pkg = uci_lookup_package(ctx, "dawn");
-    uci_unload(uci_ctx, uci_pkg);
-    dawn_unregmem(uci_pkg);
-    uci_load(uci_ctx, "dawn", &uci_pkg);
+
+    ctx->flags &= ~UCI_FLAG_STRICT;
+
+    if (uci_load(ctx, "dawn", &pkg)) {
+        dawnlog_error("Cannot reload the config, keeping the previous one\n");
+        uci_free_context(ctx);
+        return -1;
+    }
+
+    if (uci_ctx) {
+        // Frees the old package as well
+        dawn_unregmem(uci_pkg);
+        uci_free_context(uci_ctx);
+        dawn_unregmem(uci_ctx);
+    }
+
+    uci_ctx = ctx;
+    dawn_regmem(uci_ctx);
+    uci_pkg = pkg;
     dawn_regmem(uci_pkg);
 
     return 0;
