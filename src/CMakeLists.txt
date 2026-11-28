@@ -5,6 +5,13 @@ INCLUDE_DIRECTORIES(include)
 
 ADD_DEFINITIONS(-Os -Wall -Werror --std=gnu99 -Wmissing-declarations -Wno-unknown-warning-option -Wno-format-truncation)
 
+# Record every allocation, so that SIGHUP can log what is still allocated.
+# A debugging aid: it walks a list on every allocation.
+OPTION(DAWN_MEMORY_AUDITING "Track allocations for dawn_memory_audit()" OFF)
+IF(DAWN_MEMORY_AUDITING)
+    ADD_DEFINITIONS(-DDAWN_MEMORY_AUDITING)
+ENDIF()
+
 SET(CMAKE_SHARED_LIBRARY_LINK_C_FLAGS "")
 
 SET(SOURCES

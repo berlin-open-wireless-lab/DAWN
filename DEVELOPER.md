@@ -142,7 +142,10 @@ malloc(), free(), etc.  These help ensure that memory allocation is
 managed correctly by building a list of resources that have been allocated
 but not released.
 
-While DAWN is running sending a HUP signal to the process will generate a
+The list is only kept when DAWN is built with the CMake option
+DAWN_MEMORY_AUDITING (off by default), because it costs a list walk on
+every allocation; otherwise the wrappers are the plain C functions.  With
+the option, sending a HUP signal to the running process will generate a
 list of currently allocated blocks in the system log, visible with logread.
 
 In a small network only a few tens of blocks are needed.  A longer list

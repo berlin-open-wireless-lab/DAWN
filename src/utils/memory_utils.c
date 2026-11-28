@@ -3,6 +3,8 @@
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
+#include <pthread.h>
+#include <signal.h>
 
 #include "utils.h"
 #include "memory_utils.h"
@@ -20,6 +22,26 @@ struct mem_list {
 
 static struct mem_list* mem_base = NULL;
 static uint64_t alloc_ref = 0;
+
+// The UDP receiver thread allocates as well as the main thread
+static pthread_mutex_t mem_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+// Set while this thread holds or is about to take mem_mutex.  The SIGHUP
+// handler runs the audit on whatever thread it interrupts, and that thread
+// must not wait for a lock it holds itself.
+static __thread volatile sig_atomic_t mem_mutex_mine = 0;
+
+static void mem_lock(void)
+{
+    mem_mutex_mine = 1;
+    pthread_mutex_lock(&mem_mutex);
+}
+
+static void mem_unlock(void)
+{
+    pthread_mutex_unlock(&mem_mutex);
+    mem_mutex_mine = 0;
+}
 
 void* dawn_memory_alloc(enum dawn_memop type, char* file, int line, size_t nmemb, size_t size, void *ptr)
 {
@@ -97,6 +119,8 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
         return ret;
     }
 
+    mem_lock();
+
     // Insert to linked list with ascending memory reference
     struct mem_list** ipos = &mem_base;
     while (*ipos != NULL && (*ipos)->ptr < ptr)
@@ -138,13 +162,18 @@ void* dawn_memory_register(enum dawn_memop type, char* file, int line, size_t si
         }
     }
 
+    mem_unlock();
+
     return ret;
 }
 
 void dawn_memory_unregister(enum dawn_memop type, char* file, int line, void* ptr)
 {
-struct mem_list** mem = &mem_base;
+struct mem_list** mem;
 
+    mem_lock();
+
+    mem = &mem_base;
     while (*mem != NULL && (*mem)->ptr < ptr)
     {
         mem = &((*mem)->next_mem);
@@ -166,6 +195,8 @@ struct mem_list** mem = &mem_base;
         dawnlog_warning("mem-audit: Releasing memory we hadn't registered (%s:%d)...\n", xfile ? xfile + 1 : file, line);
     }
 
+    mem_unlock();
+
     return;
 }
 
@@ -180,7 +211,19 @@ void dawn_memory_free(enum dawn_memop type, char* file, int line, void* ptr)
 
 void dawn_memory_audit()
 {
+#ifndef DAWN_MEMORY_AUDITING
+    dawnlog_always("mem-audit: not available, DAWN was built without DAWN_MEMORY_AUDITING\n");
+#else
 size_t    total = 0;
+
+    // Called from the SIGHUP handler, which may have interrupted this thread
+    // inside dawn_memory_register() or dawn_memory_unregister()
+    if (mem_mutex_mine) {
+        dawnlog_always("mem-audit: list in use, send SIGHUP again\n");
+        return;
+    }
+
+    mem_lock();
 
     dawnlog_always("mem-audit: Currently recorded allocations...\n");
     for (struct mem_list* mem = mem_base; mem != NULL; mem = mem->next_mem)
@@ -197,4 +240,7 @@ size_t    total = 0;
     }
 
     dawnlog_always("mem-audit: [End of list: %zu %s]\n", total, suffix);
+
+    mem_unlock();
+#endif
 }
