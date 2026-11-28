@@ -243,7 +243,10 @@ int handle_deauth_req(struct blob_attr* msg) {
     dawnlog_debug_func("Entering...");
 
     hostapd_notify_entry notify_req;
-    parse_to_hostapd_notify(msg, &notify_req);
+    if (parse_to_hostapd_notify(msg, &notify_req)) {
+        dawnlog_warning("Parse of deauth failed!\n");
+        return UBUS_STATUS_INVALID_ARGUMENT;
+    }
 
     dawn_mutex_lock(&client_array_mutex);
 
@@ -281,7 +284,10 @@ static int handle_set_probe(struct blob_attr* msg) {
     dawnlog_debug_func("Entering...");
 
     hostapd_notify_entry notify_req;
-    parse_to_hostapd_notify(msg, &notify_req);
+    if (parse_to_hostapd_notify(msg, &notify_req)) {
+        dawnlog_warning("Parse of setprobe failed!\n");
+        return UBUS_STATUS_INVALID_ARGUMENT;
+    }
 
     probe_array_set_all_probe_count(notify_req.client_addr, dawn_metric.min_probe_count);
 
@@ -408,10 +414,11 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
     uint8_t vht_supported) {
     dawnlog_debug_func("Entering...");
 
-    client *client_entry = dawn_malloc(sizeof(struct client_s));
+    // Zeroed, because only the fields present in the message are set below
+    client *client_entry = dawn_calloc(1, sizeof(struct client_s));
     if (client_entry == NULL)
     {
-        // MUSTDO: Error handling?
+        dawnlog_error("dawn_calloc of client entry failed!\n");
         return;
     }
 
@@ -455,14 +462,16 @@ dump_client(struct blob_attr** tb, struct dawn_mac client_addr, const char* bssi
         client_entry->aid = blobmsg_get_u32(tb[CLIENT_AID]);
     }
     /* RRM Caps */
+    client_entry->rrm_enabled_capa = 0;
     if (tb[CLIENT_RRM]) {
-        // get the first byte from rrm array
-        client_entry->rrm_enabled_capa = dump_rrm_data(blobmsg_data(tb[CLIENT_RRM]));
-//ap_entry.ap_weight = blobmsg_get_u32(tb[CLIENT_TABLE_RRM]);
-    }
-    else {
-        client_entry->rrm_enabled_capa = 0;
-        //ap_entry.ap_weight = 0;
+        // get the first byte from rrm array; the array may be empty
+        struct blob_attr *cur;
+        int rem;
+
+        blobmsg_for_each_attr(cur, tb[CLIENT_RRM], rem) {
+            client_entry->rrm_enabled_capa = dump_rrm_data(cur);
+            break;
+        }
     }
 
     // copy signature
@@ -497,7 +506,15 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
 
     __blob_for_each_attr(attr, head, len)
     {
+        struct dawn_mac client_addr;
+
         hdr = blob_data(attr);
+
+        // Each station is a table named after its MAC address
+        if (blobmsg_type(attr) != BLOBMSG_TYPE_TABLE || hwaddr_aton((char*)hdr->name, client_addr.u8)) {
+            dawnlog_warning("Skipping malformed station entry in clients message\n");
+            continue;
+        }
 
         struct blob_attr* tb[__CLIENT_MAX];
         blobmsg_parse(client_policy, __CLIENT_MAX, tb, blobmsg_data(attr), blobmsg_len(attr));
@@ -508,7 +525,7 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
         if (tb[CLIENT_ASSOC] && !blobmsg_get_u8(tb[CLIENT_ASSOC]))
             continue;
 
-        dump_client(tb, str2mac((char*)hdr->name), bssid_addr, freq, ht_supported, vht_supported);
+        dump_client(tb, client_addr, bssid_addr, freq, ht_supported, vht_supported);
         station_count++;
     }
     return station_count;
@@ -535,25 +552,35 @@ int parse_to_clients(struct blob_attr* msg) {
 
     // Get clients
     if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ]) {
+        struct dawn_mac bssid;
+
+        if (hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), bssid.u8)) {
+            dawnlog_warning("Parse of clients message failed: bad BSSID\n");
+            return -1;
+        }
+
         int num_stations = 0;
         time_t list_time = time(0);
-        struct dawn_mac list_bssid;
 
         num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
             blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
-            blobmsg_get_u8(tb[CLIENT_TABLE_HT]), blobmsg_get_u8(tb[CLIENT_TABLE_VHT]));
+            tb[CLIENT_TABLE_HT] ? blobmsg_get_u8(tb[CLIENT_TABLE_HT]) : 0,
+            tb[CLIENT_TABLE_VHT] ? blobmsg_get_u8(tb[CLIENT_TABLE_VHT]) : 0);
 
         // The list is complete.  A client that left with an FT roam is not
         // reported as deauthenticated, it is just no longer in the list.
-        if (!hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), list_bssid.u8)) {
-            dawn_mutex_lock(&client_array_mutex);
-            remove_stale_client_entries(list_bssid, list_time);
-            dawn_mutex_unlock(&client_array_mutex);
-        }
+        dawn_mutex_lock(&client_array_mutex);
+        remove_stale_client_entries(bssid, list_time);
+        dawn_mutex_unlock(&client_array_mutex);
 
         // Get AP
         ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
-        hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), ap_entry->bssid_addr.u8);
+        if (ap_entry == NULL) {
+            dawnlog_error("dawn_malloc of AP entry failed!\n");
+            return -1;
+        }
+
+        ap_entry->bssid_addr = bssid;
         ap_entry->freq = blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]);
 
         if (tb[CLIENT_TABLE_HT]) {
@@ -784,6 +811,47 @@ static void set_uci_item(char* m, struct blob_attr* a)
     }
 }
 
+// True if every option of the policy is present in tb.  The option with the
+// index optional, if not -1, may be missing.
+static bool uci_all_present(const struct blobmsg_policy *policy, struct blob_attr **tb, int n, int optional)
+{
+    for (int i = 0; i < n; i++)
+        if (policy[i].name && !tb[i] && i != optional)
+            return false;
+
+    return true;
+}
+
+// Check that a config message is complete, so that it can be rejected
+// before anything is written
+static bool uci_config_complete(struct blob_attr **tb)
+{
+    struct blob_attr* tb_metric[__UCI_METRIC_MAX];
+    struct blob_attr *tb_band_metric[__UCI_BAND_METRIC_MAX], *attr;
+
+    if (!tb[UCI_TABLE_METRIC] || !tb[UCI_TABLE_TIMES])
+        return false;
+
+    blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
+    // An older DAWN instance does not send max_kick_requests
+    if (!uci_all_present(uci_metric_policy, tb_metric, __UCI_METRIC_MAX, UCI_MAX_KICK_REQUESTS))
+        return false;
+
+    int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
+    struct blob_attr *band_data = blobmsg_data(tb_metric[UCI_BAND_METRICS]);
+    __blob_for_each_attr(attr, band_data, band_len) {
+        if (blobmsg_type(attr) != BLOBMSG_TYPE_TABLE)
+            return false;
+
+        blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
+                blobmsg_data(attr), blobmsg_len(attr));
+        if (!uci_all_present(uci_band_metric_policy, tb_band_metric, __UCI_BAND_METRIC_MAX, -1))
+            return false;
+    }
+
+    return true;
+}
+
 static int handle_uci_config(struct blob_attr* msg) {
 
     dawnlog_debug_func("Entering...");
@@ -795,6 +863,11 @@ static int handle_uci_config(struct blob_attr* msg) {
     if (version_string == NULL || strcmp(version_string, DAWN_CONFIG_VERSION)) {
         dawnlog_warning("Ignoring network config message with incompatible version string '%s'.\n",
                 version_string ? : "");
+        return -1;
+    }
+
+    if (!uci_config_complete(tb)) {
+        dawnlog_warning("Ignoring incomplete network config message.\n");
         return -1;
     }
 
