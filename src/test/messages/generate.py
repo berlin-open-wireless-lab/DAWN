@@ -31,7 +31,7 @@ vectors = {
     # Malformed or hostile messages
     "01_deauth_missing_fields": wrap("deauth", {"x": 1}),
     "02_probe_missing_fields": wrap("probe", {"x": 1}),
-    "03_clients_long_ssid": wrap("clients", dict(ap, ssid="S" * 600)),
+    "03_clients_long_ssid": wrap("clients", dict(ap, ssid="S" * 600, clients={"11:22:33:44:55:66": station})),
     "04_clients_no_ht": wrap("clients", {"clients": {}, "bssid": "AA:BB:CC:DD:EE:01", "freq": 5180, "ssid": "x"}),
     "05_uci_version_only": wrap("uci", {"version": "3"}),
     "06_uci_valid": wrap("uci", {"version": "3", "metric": dict(metric, rrm_mode="pat"), "times": times}),
