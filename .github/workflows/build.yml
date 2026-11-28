@@ -91,7 +91,7 @@ jobs:
           path: /tmp/openwrt-sdk/bin/packages/mips_24kc/packages
 
   host-tests:
-    name: Host tests (${{ matrix.san }})
+    name: Host tests (${{ matrix.san }} ${{ matrix.audit }})
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -99,8 +99,12 @@ jobs:
         include:
           - san: address
             tests: storage msg net unit
+          - san: address
+            audit: --audit
+            tests: storage msg net unit
           - san: thread
-            tests: net
+            audit: --audit
+            tests: net unit
 
     steps:
       - uses: actions/checkout@v4
@@ -126,7 +130,7 @@ jobs:
         run: src/test/host-deps.sh
 
       - name: Build tests
-        run: src/test/host-build.sh --san ${{ matrix.san }}
+        run: src/test/host-build.sh --san ${{ matrix.san }} ${{ matrix.audit }}
 
       - name: Run tests
         run: DAWN_TESTS="${{ matrix.tests }}" src/test/run_tests.sh build/host-tests build/host-logs
@@ -134,5 +138,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: host-test-logs-${{ matrix.san }}
+          name: host-test-logs-${{ matrix.san }}${{ matrix.audit }}
           path: build/host-logs
