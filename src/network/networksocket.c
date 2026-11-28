@@ -74,8 +74,11 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             continue;
         }
 
+        // An empty datagram is valid UDP, not a closed connection.  It and
+        // every other bad datagram below is dropped: returning would end
+        // this thread and with it all sync reception.
         if (recv_string_len == 0) {
-            return 0;
+            continue;
         }
 
         char* final_msg = NULL;
@@ -89,7 +92,7 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             char* gcrypt_buf = dawn_malloc(gcrypt_max_len);
             if (!gcrypt_buf) {
                 dawnlog_error("Received network error: not enough memory\n");
-                return 0;
+                continue;
             }
 
             size_t gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
@@ -99,8 +102,8 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             gcrypt_buf = NULL;
 
             if (!final_msg) {
-                dawnlog_error("Received network error: not enough memory\n");
-                return 0;
+                dawnlog_error("Received network error: cannot decrypt message\n");
+                continue;
             }
         }
 
@@ -113,6 +116,8 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             final_msg = NULL;
         }
     }
+
+    return NULL;
 }
 
 void* receive_msg(void* args) {
