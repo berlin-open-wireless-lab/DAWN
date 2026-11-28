@@ -205,6 +205,9 @@ Besides the test_storage scripts this runs:
   generate.py there; expected results in the file expect)
 - test_net with the loopback transport tests listed in src/test/net_tests
 - test_unit with the unit tests listed in src/test/unit_tests
+- test_uci with the config tests listed in src/test/uci_tests, using the
+  real libuci and a temporary config directory, and dawn_host, the daemon
+  built without nl80211
 
 Tests for findings of the review that are not fixed yet are marked
 xfail:<finding> in those lists.  A fix changes the mark to pass; an xfail
