@@ -14,6 +14,11 @@ const struct dawn_mac dawn_mac_null = { .u8 = {0,0,0,0,0,0} };
 int hwaddr_aton(const char* txt, uint8_t* addr) {
     int i;
 
+    // Callers pass blobmsg_data() of optional message fields, which is NULL
+    // when the field is missing
+    if (txt == NULL)
+        return -1;
+
     for (i = 0; i < ETH_ALEN; i++) {
         int a = 0;
         char ch = *txt++;
