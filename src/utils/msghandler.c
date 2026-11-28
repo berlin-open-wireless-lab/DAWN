@@ -551,7 +551,7 @@ int parse_to_clients(struct blob_attr* msg) {
     blobmsg_parse(client_table_policy, __CLIENT_TABLE_MAX, tb, blob_data(msg), blob_len(msg));
 
     // Get clients
-    if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ]) {
+    if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ] && tb[CLIENT_TABLE_SSID]) {
         struct dawn_mac bssid;
 
         if (hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), bssid.u8)) {
@@ -559,24 +559,17 @@ int parse_to_clients(struct blob_attr* msg) {
             return -1;
         }
 
-        int num_stations = 0;
-        time_t list_time = time(0);
+        size_t ssid_len = strlen(blobmsg_get_string(tb[CLIENT_TABLE_SSID]));
+        if (ssid_len > SSID_MAX_LEN) {
+            dawnlog_warning("Parse of clients message failed: SSID is %zu bytes long\n", ssid_len);
+            return -1;
+        }
 
-        num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
-            blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
-            tb[CLIENT_TABLE_HT] ? blobmsg_get_u8(tb[CLIENT_TABLE_HT]) : 0,
-            tb[CLIENT_TABLE_VHT] ? blobmsg_get_u8(tb[CLIENT_TABLE_VHT]) : 0);
-
-        // The list is complete.  A client that left with an FT roam is not
-        // reported as deauthenticated, it is just no longer in the list.
-        dawn_mutex_lock(&client_array_mutex);
-        remove_stale_client_entries(bssid, list_time);
-        dawn_mutex_unlock(&client_array_mutex);
-
-        // Get AP
-        ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
+        // Get AP.  Zeroed, so that strings are terminated and fields the
+        // message does not set are 0.
+        ap *ap_entry = dawn_calloc(1, sizeof(struct ap_s));
         if (ap_entry == NULL) {
-            dawnlog_error("dawn_malloc of AP entry failed!\n");
+            dawnlog_error("dawn_calloc of AP entry failed!\n");
             return -1;
         }
 
@@ -606,9 +599,7 @@ int parse_to_clients(struct blob_attr* msg) {
             ap_entry->channel_utilization = 0;
         }
 
-        if (tb[CLIENT_TABLE_SSID]) {
-            strcpy((char*)ap_entry->ssid, blobmsg_get_string(tb[CLIENT_TABLE_SSID]));
-        }
+        memcpy(ap_entry->ssid, blobmsg_get_string(tb[CLIENT_TABLE_SSID]), ssid_len + 1);
 #if 0 // Pending deletion if no longer required
         if (tb[CLIENT_TABLE_COL_DOMAIN]) {
             ap_entry->collision_domain = blobmsg_get_u32(tb[CLIENT_TABLE_COL_DOMAIN]);
@@ -624,7 +615,6 @@ int parse_to_clients(struct blob_attr* msg) {
             ap_entry->bandwidth = -1;
         }
 #endif
-        ap_entry->station_count = num_stations;
 
         if (tb[CLIENT_TABLE_WEIGHT]) {
             ap_entry->ap_weight = blobmsg_get_u32(tb[CLIENT_TABLE_WEIGHT]);
@@ -664,6 +654,20 @@ int parse_to_clients(struct blob_attr* msg) {
         else {
             ap_entry->hostname[0] = '\0';
         }
+
+        // Only now that the AP part is complete, store the stations
+        time_t list_time = time(0);
+
+        ap_entry->station_count = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
+            blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
+            tb[CLIENT_TABLE_HT] ? blobmsg_get_u8(tb[CLIENT_TABLE_HT]) : 0,
+            tb[CLIENT_TABLE_VHT] ? blobmsg_get_u8(tb[CLIENT_TABLE_VHT]) : 0);
+
+        // The list is complete.  A client that left with an FT roam is not
+        // reported as deauthenticated, it is just no longer in the list.
+        dawn_mutex_lock(&client_array_mutex);
+        remove_stale_client_entries(bssid, list_time);
+        dawn_mutex_unlock(&client_array_mutex);
 
         insert_to_ap_array(ap_entry, time(0));
     }
