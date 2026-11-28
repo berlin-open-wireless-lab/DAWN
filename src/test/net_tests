@@ -1,0 +1,18 @@
+# Loopback transport tests, run by run_tests.sh with test_net.
+#
+# <status> <scenario> [args]
+#
+# status is "pass", or "xfail:<id>" while a known bug is not fixed yet;
+# <id> is the finding ID that the fixing commit names.  A passing xfail is an
+# error, so the fix commit must change its status to "pass".
+pass      udp-stale 0
+xfail:F08 udp-stale 1
+xfail:F07 udp-zero
+xfail:F09 udp-big 20000 0
+xfail:F09 udp-big 20000 1
+xfail:F07 udp-garbage
+xfail:F19 udp-sendfail
+xfail:F06 tcp-unterminated
+xfail:F06 tcp-enc-short
+pass      tcp-valid 0
+pass      tcp-valid 1
