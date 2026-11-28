@@ -7,3 +7,5 @@
 # error, so the fix commit must change its status to "pass".
 pass      crypto-pad
 pass      probe-zeroed
+pass      audit-threads
+pass      audit-signal

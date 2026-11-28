@@ -3,9 +3,13 @@
 // Usage: test_unit <test>   (see the table at the end)
 // Prints PASS or FAIL and exits 0 on PASS.
 
+#include <fcntl.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <unistd.h>
 #include <gcrypt.h>
 
 #include <libubox/blobmsg.h>
@@ -94,12 +98,112 @@ static int probe_zeroed(void)
     return result(rssi_ok && probe_ok, "probe-zeroed: new probe entries are zeroed");
 }
 
+// The memory audit list is used by the main thread and the UDP receiver
+// thread.  Only meaningful in a build with DAWN_MEMORY_AUDITING; run it with
+// ThreadSanitizer.
+static void *audit_worker(void *arg)
+{
+    for (int i = 0; i < 20000; i++)
+        dawn_free(dawn_malloc(32));
+    return NULL;
+}
+
+static int audit_threads(void)
+{
+    pthread_t t1, t2;
+
+    pthread_create(&t1, NULL, audit_worker, NULL);
+    pthread_create(&t2, NULL, audit_worker, NULL);
+    pthread_join(t1, NULL);
+    pthread_join(t2, NULL);
+
+#ifdef DAWN_MEMORY_AUDITING
+    return result(1, "audit-threads: two threads allocating through the audit");
+#else
+    return result(1, "audit-threads: audit not compiled in, nothing to check");
+#endif
+}
+
+// SIGHUP runs the audit in a signal handler, which can interrupt the thread
+// while it holds the audit lock.  The audit must not wait for that lock.
+// Calling the audit from a signal handler is not async-signal-safe, which
+// ThreadSanitizer reports, so the test does not run under it.
+#if defined(__SANITIZE_THREAD__)
+static int audit_signal(void)
+{
+    return result(1, "audit-signal: skipped under ThreadSanitizer");
+}
+#else
+static volatile sig_atomic_t audits = 0;
+static volatile sig_atomic_t audit_done = 0;
+
+static void audit_sig(int sig)
+{
+    dawn_memory_audit();
+    audits++;
+}
+
+static void *audit_watchdog(void *arg)
+{
+    for (int i = 0; i < 100 && !audit_done; i++)
+        usleep(50000);
+    if (!audit_done) {
+        // The allocating thread hangs in the handler
+        const char msg[] = "FAIL audit-signal: hangs in the SIGHUP audit\n";
+        if (write(*(int *)arg, msg, sizeof(msg) - 1) < 0)
+            _exit(1);
+        _exit(1);
+    }
+    return NULL;
+}
+
+static int audit_signal(void)
+{
+    // Keep the audit output out of the log
+    fflush(stdout);
+    fflush(stderr);
+    int out = dup(1), err = dup(2), null = open("/dev/null", O_WRONLY);
+    dup2(null, 1);
+    dup2(null, 2);
+
+    sigset_t alrm;
+    sigemptyset(&alrm);
+    sigaddset(&alrm, SIGALRM);
+    pthread_t w;
+    pthread_sigmask(SIG_BLOCK, &alrm, NULL);
+    pthread_create(&w, NULL, audit_watchdog, &out);
+    pthread_sigmask(SIG_UNBLOCK, &alrm, NULL);
+
+    signal(SIGALRM, audit_sig);
+    struct itimerval it = { .it_interval = { 0, 500 }, .it_value = { 0, 500 } };
+    setitimer(ITIMER_REAL, &it, NULL);
+
+    while (audits < 1000)
+        dawn_free(dawn_malloc(32));
+
+    struct itimerval off = { { 0, 0 }, { 0, 0 } };
+    setitimer(ITIMER_REAL, &off, NULL);
+    audit_done = 1;
+    pthread_join(w, NULL);
+
+    fflush(stdout);
+    fflush(stderr);
+    dup2(out, 1);
+    dup2(err, 2);
+    close(null);
+
+    return result(1, "audit-signal: 1000 audits from a signal handler while allocating");
+}
+#endif
+
 static const struct {
     const char *name;
     int (*fn)(void);
 } tests[] = {
     { "crypto-pad", crypto_pad },
     { "probe-zeroed", probe_zeroed },
+    { "audit-threads", audit_threads },
+    { "audit-signal", audit_signal },
 };
 
 int main(int argc, char **argv)
