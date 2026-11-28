@@ -7,10 +7,10 @@
 # error, so the fix commit must change its status to "pass".
 pass      udp-stale 0
 xfail:F08 udp-stale 1
-xfail:F07 udp-zero
+pass      udp-zero
 xfail:F09 udp-big 20000 0
 xfail:F09 udp-big 20000 1
-xfail:F07 udp-garbage
+pass      udp-garbage
 xfail:F19 udp-sendfail
 pass      tcp-unterminated
 pass      tcp-enc-short
