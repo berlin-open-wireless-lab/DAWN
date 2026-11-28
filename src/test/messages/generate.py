@@ -44,6 +44,7 @@ vectors = {
     "13_uci_band_option_missing": wrap("uci", {"version": "3", "metric": dict(metric, rrm_mode="pat",
         band_metrics={"802_11g": band, "802_11a": band_missing_option}), "times": times}),
     "14_uci_no_times": wrap("uci", {"version": "3", "metric": dict(metric, rrm_mode="pat")}),
+    "17_uci_bad_rrm_mode": wrap("uci", {"version": "3", "metric": dict(metric, rrm_mode="P%s"), "times": times}),
     # Valid messages, which must keep working
     "15_clients_valid": wrap("clients", dict(ap, ssid="MyNetwork", iface="phy1-ap0", hostname="ap-livingroom",
         neighbor_report="aabbccddeeefef190000802409070603000a00", channel_utilization=40, num_sta=1,

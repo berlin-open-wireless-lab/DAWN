@@ -1,4 +1,5 @@
 #include <libubus.h>
+#include <stdarg.h>
 
 #include "memory_utils.h"
 #include "dawn_uci.h"
@@ -762,19 +763,35 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
 };
 
+// Format a UCI command and apply it.  A command that does not fit is not
+// applied: a truncated one could set a different option or value.
+static void uci_set_fmt(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
+static void uci_set_fmt(const char* fmt, ...)
+{
+    char cmd_buffer[1024];
+    va_list ap;
+
+    va_start(ap, fmt);
+    int len = vsnprintf(cmd_buffer, sizeof(cmd_buffer), fmt, ap);
+    va_end(ap);
+
+    if (len < 0 || len >= (int)sizeof(cmd_buffer)) {
+        dawnlog_error("UCI command too long, not applied: %s\n", fmt);
+        return;
+    }
+
+    uci_set_network(cmd_buffer);
+}
+
 static void set_uci_item(char* m, struct blob_attr* a)
 {
-    // TODO: Magic number?
-    char cmd_buffer[1024];
-
     if (!a)
     {
         dawnlog_trace("%s had NULL source!", m);
     }
     else
     {
-        sprintf(cmd_buffer, m, blobmsg_get_u32(a));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt(m, blobmsg_get_u32(a));
     }
 }
 
@@ -839,59 +856,48 @@ static int handle_uci_config(struct blob_attr* msg) {
     struct blob_attr* tb_metric[__UCI_METRIC_MAX];
     blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
 
-    // TODO: Magic number?
-    char cmd_buffer[1024];
+    // rrm_mode is the only string option: up to three of P, A and T (B being
+    // an alias of T); parse_rrm_mode() ignores repeated ones
+    const char *rrm_mode = blobmsg_get_string(tb_metric[UCI_RRM_MODE]);
+    size_t rrm_mode_len = strlen(rrm_mode);
+    if (rrm_mode_len > __RRM_BEACON_RQST_MODE_MAX || strspn(rrm_mode, "PpAaTtBb") != rrm_mode_len) {
+        dawnlog_warning("Ignoring network config message with invalid rrm_mode.\n");
+        return -1;
+    }
 
-    sprintf(cmd_buffer, "%s", "dawn.global=metric");
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("%s", "dawn.global=metric");
 
-    sprintf(cmd_buffer, "dawn.global.min_probe_count=%d", blobmsg_get_u32(tb_metric[UCI_MIN_PROBE_COUNT]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.min_probe_count=%d", blobmsg_get_u32(tb_metric[UCI_MIN_PROBE_COUNT]));
 
-    sprintf(cmd_buffer, "dawn.global.bandwidth_threshold=%d", blobmsg_get_u32(tb_metric[UCI_BANDWIDTH_THRESHOLD]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.bandwidth_threshold=%d", blobmsg_get_u32(tb_metric[UCI_BANDWIDTH_THRESHOLD]));
 
-    sprintf(cmd_buffer, "dawn.global.use_station_count=%d", blobmsg_get_u32(tb_metric[UCI_USE_STATION_COUNT]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.use_station_count=%d", blobmsg_get_u32(tb_metric[UCI_USE_STATION_COUNT]));
 
-    sprintf(cmd_buffer, "dawn.global.max_station_diff=%d", blobmsg_get_u32(tb_metric[UCI_MAX_STATION_DIFF]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.max_station_diff=%d", blobmsg_get_u32(tb_metric[UCI_MAX_STATION_DIFF]));
 
-    sprintf(cmd_buffer, "dawn.global.eval_probe_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_PROBE_REQ]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.eval_probe_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_PROBE_REQ]));
 
-    sprintf(cmd_buffer, "dawn.global.eval_auth_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_AUTH_REQ]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.eval_auth_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_AUTH_REQ]));
 
-    sprintf(cmd_buffer, "dawn.global.eval_assoc_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_ASSOC_REQ]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.eval_assoc_req=%d", blobmsg_get_u32(tb_metric[UCI_EVAL_ASSOC_REQ]));
 
-    sprintf(cmd_buffer, "dawn.global.kicking=%d", blobmsg_get_u32(tb_metric[UCI_KICKING]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.kicking=%d", blobmsg_get_u32(tb_metric[UCI_KICKING]));
 
-    sprintf(cmd_buffer, "dawn.global.kicking_threshold=%d", blobmsg_get_u32(tb_metric[UCI_KICKING_THRESHOLD]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.kicking_threshold=%d", blobmsg_get_u32(tb_metric[UCI_KICKING_THRESHOLD]));
 
-    sprintf(cmd_buffer, "dawn.global.deny_auth_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_AUTH_REASON]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.deny_auth_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_AUTH_REASON]));
 
-    sprintf(cmd_buffer, "dawn.global.deny_assoc_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_ASSOC_REASON]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.deny_assoc_reason=%d", blobmsg_get_u32(tb_metric[UCI_DENY_ASSOC_REASON]));
 
-    sprintf(cmd_buffer, "dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
 
-    sprintf(cmd_buffer, "dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
 
-    sprintf(cmd_buffer, "dawn.global.set_hostapd_nr=%d", blobmsg_get_u32(tb_metric[UCI_SET_HOSTAPD_NR]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.set_hostapd_nr=%d", blobmsg_get_u32(tb_metric[UCI_SET_HOSTAPD_NR]));
 
-    sprintf(cmd_buffer, "dawn.global.duration=%d", blobmsg_get_u32(tb_metric[UCI_DURATION]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.duration=%d", blobmsg_get_u32(tb_metric[UCI_DURATION]));
 
-    sprintf(cmd_buffer, "dawn.global.rrm_mode=%s", blobmsg_get_string(tb_metric[UCI_RRM_MODE]));
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.global.rrm_mode=%s", rrm_mode);
 
     struct blob_attr *tb_band_metric[__UCI_BAND_METRIC_MAX], *attr;
     int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
@@ -913,60 +919,43 @@ static int handle_uci_config(struct blob_attr* msg) {
             continue;  // Should we write the metrics of an unknown band to the config file?
         }
 
-        sprintf(cmd_buffer, "dawn.%s=metric", band_name);
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s=metric", band_name);
 
-        sprintf(cmd_buffer, "dawn.%s.initial_score=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_INITIAL_SCORE]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.initial_score=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_INITIAL_SCORE]));
 
-        sprintf(cmd_buffer, "dawn.%s.ht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_HT_SUPPORT]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.ht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_HT_SUPPORT]));
 
-        sprintf(cmd_buffer, "dawn.%s.vht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_VHT_SUPPORT]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.vht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_VHT_SUPPORT]));
 
-        sprintf(cmd_buffer, "dawn.%s.no_ht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_NO_HT_SUPPORT]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.no_ht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_NO_HT_SUPPORT]));
 
-        sprintf(cmd_buffer, "dawn.%s.no_vht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_NO_VHT_SUPPORT]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.no_vht_support=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_NO_VHT_SUPPORT]));
 
-        sprintf(cmd_buffer, "dawn.%s.rssi=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.rssi=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI]));
 
-        sprintf(cmd_buffer, "dawn.%s.rssi_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_VAL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.rssi_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_VAL]));
 
-        sprintf(cmd_buffer, "dawn.%s.low_rssi_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_LOW_RSSI_VAL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.low_rssi_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_LOW_RSSI_VAL]));
 
-        sprintf(cmd_buffer, "dawn.%s.low_rssi=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_LOW_RSSI]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.low_rssi=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_LOW_RSSI]));
 
-        sprintf(cmd_buffer, "dawn.%s.chan_util=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_CHAN_UTIL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.chan_util=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_CHAN_UTIL]));
 
-        sprintf(cmd_buffer, "dawn.%s.chan_util_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_CHAN_UTIL_VAL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.chan_util_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_CHAN_UTIL_VAL]));
 
-        sprintf(cmd_buffer, "dawn.%s.max_chan_util=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_MAX_CHAN_UTIL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.max_chan_util=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_MAX_CHAN_UTIL]));
 
-        sprintf(cmd_buffer, "dawn.%s.max_chan_util_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_MAX_CHAN_UTIL_VAL]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.max_chan_util_val=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_MAX_CHAN_UTIL_VAL]));
 
-        sprintf(cmd_buffer, "dawn.%s.rssi_weight=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_WEIGHT]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.rssi_weight=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_WEIGHT]));
 
-        sprintf(cmd_buffer, "dawn.%s.rssi_center=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_CENTER]));
-        uci_set_network(cmd_buffer);
+        uci_set_fmt("dawn.%s.rssi_center=%d", band_name, blobmsg_get_u32(tb_band_metric[UCI_RSSI_CENTER]));
     }
 
     struct blob_attr* tb_times[__UCI_TIMES_MAX];
     blobmsg_parse(uci_times_policy, __UCI_TIMES_MAX, tb_times, blobmsg_data(tb[UCI_TABLE_TIMES]), blobmsg_len(tb[UCI_TABLE_TIMES]));
 
-    sprintf(cmd_buffer, "dawn.times");
-    uci_set_network(cmd_buffer);
+    uci_set_fmt("dawn.times");
 
     set_uci_item("dawn.@times[0].update_client=%d", tb_times[UCI_UPDATE_CLIENT]);
 
