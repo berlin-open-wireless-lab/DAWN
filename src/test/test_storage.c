@@ -20,8 +20,15 @@ int pthread_mutex_trylock(pthread_mutex_t* m)
     return EBUSY;  // Tell SUT that it was locked, so no errors, warnings, etc
 }
 
+// Entries of the last local neighbor report, checked by expect_nr
+static int nr_entries = 0;
+
 void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
     printf("ubus_set_nr_from_clients() was called...\n");
+
+    nr_entries = 0;
+    for (; ap_list; ap_list = ap_list->next)
+        nr_entries++;
 }
 
 
@@ -727,6 +734,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
+                else if (!strncmp(fn, "steer_holddown=", 15)) load_int(&dawn_metric.steer_holddown, fn + 15);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
                 else if (!strncmp(fn, "set_hostapd_nr=", 15)) load_int(&dawn_metric.set_hostapd_nr, fn + 15);
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
@@ -1075,6 +1083,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     ret = -1;
 
                 *count = 0;
+            }
+        }
+        else if (strcmp(*argv, "expect_nr") == 0)
+        {
+            // expect_nr <n>: entries of the last local neighbor report (set_hostapd_nr=2)
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                int expected = atoi(argv[1]);
+
+                printf("expect_nr: %d (expected %d) %s\n", nr_entries, expected, nr_entries == expected ? "PASS" : "FAIL");
+                if (nr_entries != expected)
+                    ret = -1;
+
+                nr_entries = 0;
             }
         }
         else if (strcmp(*argv, "expect_btm_first") == 0)
