@@ -62,5 +62,6 @@ gcc $CFLAGS -o "$OUT/test_storage" "$SRC/test/test_storage.c" "$SRC/utils/utils.
 
 gcc $CFLAGS -o "$OUT/test_msg" "$SRC/test/test_msg.c" $CORE $STUBS $LIBS
 gcc $CFLAGS -o "$OUT/test_net" "$SRC/test/test_net.c" $NET $LIBS
+gcc $CFLAGS -o "$OUT/test_unit" "$SRC/test/test_unit.c" $CORE $STUBS "$SRC/crypto/crypto.c" $LIBS
 
 echo "Tests built in $OUT ($SAN${AUDIT:+, memory audit})"

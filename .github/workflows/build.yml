@@ -98,7 +98,7 @@ jobs:
       matrix:
         include:
           - san: address
-            tests: storage msg net
+            tests: storage msg net unit
           - san: thread
             tests: net
 

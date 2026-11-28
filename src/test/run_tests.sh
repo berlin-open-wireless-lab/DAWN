@@ -1,17 +1,17 @@
 #!/bin/sh
 # Run the self checking tests.
 # Usage: run_tests.sh [bin dir] [log directory]
-#   bin dir    directory with test_storage, test_msg and test_net, as built by
+#   bin dir    directory with test_storage, test_msg, test_net and test_unit, as built by
 #              host-build.sh (default: <repo>/build/host-tests).  A path to
 #              test_storage is accepted as well.
-#   DAWN_TESTS selects groups, default "storage msg net"
+#   DAWN_TESTS selects groups, default "storage msg net unit"
 # Logs go to the log directory, a new temporary directory by default.
 # A sanitizer report counts as a failure.
 DIR=$(cd "$(dirname "$0")" && pwd)
 BIN=${1:-$DIR/../../build/host-tests}
 [ -f "$BIN" ] && BIN=$(dirname "$BIN")
 LOGDIR=${2:-$(mktemp -d "${TMPDIR:-/tmp}/dawn-tests.XXXXXX")}
-TEST_GROUPS=${DAWN_TESTS:-storage msg net}
+TEST_GROUPS=${DAWN_TESTS:-storage msg net unit}
 fail=0
 
 export ASAN_OPTIONS=${ASAN_OPTIONS:-halt_on_error=1:detect_leaks=0}
@@ -82,6 +82,15 @@ for group in $TEST_GROUPS; do
 			# shellcheck disable=SC2086
 			timeout 60 "$BIN/test_net" "$scenario" $args > "$log" 2>&1
 			report "$name" "$status" "$log" $?
+			[ $fail -eq 0 ] || echo fail > "$LOGDIR/.failed"
+		done
+		;;
+	unit)
+		grep -v '^#' "$DIR/unit_tests" | while read -r status test; do
+			[ -n "$test" ] || continue
+			log="$LOGDIR/unit-$test.log"
+			timeout 120 "$BIN/test_unit" "$test" > "$log" 2>&1
+			report "$test" "$status" "$log" $?
 			[ $fail -eq 0 ] || echo fail > "$LOGDIR/.failed"
 		done
 		;;
