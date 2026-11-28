@@ -1514,7 +1514,10 @@ int parse_add_mac_to_file(struct blob_attr *msg) {
     {
         dawnlog_debug("Iteration through MAC-list\n");
         struct dawn_mac addr;
-        hwaddr_aton(blobmsg_data(attr), addr.u8);
+        if (blobmsg_type(attr) != BLOBMSG_TYPE_STRING || hwaddr_aton(blobmsg_data(attr), addr.u8)) {
+            dawnlog_warning("Skipping malformed entry in MAC list\n");
+            continue;
+        }
 
         // Returns item if it was new and added
         if (insert_to_maclist(addr)) {
