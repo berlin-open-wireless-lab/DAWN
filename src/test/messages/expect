@@ -8,7 +8,7 @@
 # Expectations are passed to test_msg, see test_msg.c.
 pass      01_deauth_missing_fields aps=0 clients=0 probes=0
 pass      02_probe_missing_fields probes=0
-xfail:F01 03_clients_long_ssid aps=0 clients=0
+pass      03_clients_long_ssid aps=0 clients=0
 pass      04_clients_no_ht aps=1
 pass      05_uci_version_only uci_sets=0
 pass      06_uci_valid
