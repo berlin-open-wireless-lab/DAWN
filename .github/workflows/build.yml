@@ -89,3 +89,50 @@ jobs:
         with:
           name: output
           path: /tmp/openwrt-sdk/bin/packages/mips_24kc/packages
+
+  host-tests:
+    name: Host tests (${{ matrix.san }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - san: address
+            tests: storage msg net
+          - san: thread
+            tests: net
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt update
+          sudo apt install -y cmake libjson-c-dev libgcrypt20-dev
+
+      # ThreadSanitizer cannot map its shadow memory with the high ASLR
+      # entropy of current runner kernels
+      - name: Reduce ASLR entropy for ThreadSanitizer
+        if: matrix.san == 'thread'
+        run: sudo sysctl vm.mmap_rnd_bits=28
+
+      - name: Cache OpenWrt libraries
+        uses: actions/cache@v4
+        with:
+          path: build/host-deps
+          key: host-deps-${{ runner.os }}-${{ hashFiles('src/test/host-deps.sh') }}
+
+      - name: Build OpenWrt libraries
+        run: src/test/host-deps.sh
+
+      - name: Build tests
+        run: src/test/host-build.sh --san ${{ matrix.san }}
+
+      - name: Run tests
+        run: DAWN_TESTS="${{ matrix.tests }}" src/test/run_tests.sh build/host-tests build/host-logs
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: host-test-logs-${{ matrix.san }}
+          path: build/host-logs
