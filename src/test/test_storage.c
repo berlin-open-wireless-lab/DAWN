@@ -1052,7 +1052,8 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
         }
         else if (strcmp(*argv, "expect_probe") == 0)
         {
-            // expect_probe <client> <bssid> <0|1>: whether that probe entry exists
+            // expect_probe <client> <bssid> <0|1> [counter]: whether that probe
+            // entry exists, and its probe counter
             args_required = 4;
             if (curr_arg + args_required <= argc)
             {
@@ -1062,12 +1063,23 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 hwaddr_aton(argv[1], client_mac.u8);
                 hwaddr_aton(argv[2], bssid_mac.u8);
 
-                int present = probe_array_get_entry(client_mac, bssid_mac) != NULL;
+                probe_entry *pr0 = probe_array_get_entry(client_mac, bssid_mac);
+                int present = pr0 != NULL;
                 int expected = atoi(argv[3]) != 0;
+                int ok = present == expected;
 
-                printf("expect_probe: %s / %s present=%d (expected %d) %s\n", argv[1], argv[2],
-                    present, expected, present == expected ? "PASS" : "FAIL");
-                if (present != expected)
+                // An optional counter: a fifth word that is not the next command
+                if (curr_arg + 5 <= argc && isdigit((unsigned char)argv[4][0])) {
+                    args_required = 5;
+                    ok = ok && pr0 && pr0->counter == atoi(argv[4]);
+                    printf("expect_probe: %s / %s present=%d counter=%d (expected %d, %s) %s\n", argv[1], argv[2],
+                        present, pr0 ? pr0->counter : -1, expected, argv[4], ok ? "PASS" : "FAIL");
+                }
+                else
+                    printf("expect_probe: %s / %s present=%d (expected %d) %s\n", argv[1], argv[2],
+                        present, expected, ok ? "PASS" : "FAIL");
+
+                if (!ok)
                     ret = -1;
             }
         }
