@@ -79,6 +79,7 @@ struct probe_metric_s {
     int deny_auth_reason;
     int deny_assoc_reason;
     int min_number_to_kick; // kick_clients()
+    int max_kick_requests; // kick_clients()
     int chan_util_avg_period;
     int set_hostapd_nr;
     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
@@ -344,6 +345,10 @@ client *insert_client_to_array(client *entry, time_t expiry);
 int kick_clients(struct dawn_mac bssid, uint32_t id);
 
 void update_iw_info(struct dawn_mac bssid);
+
+// BSS transition requests a client left unanswered: forget them on an answer,
+// and when the client leaves or (re)associates
+void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac);
 
 client** client_find_first_bc_entry(struct dawn_mac bssid_mac, struct dawn_mac client_mac, int do_client);
 

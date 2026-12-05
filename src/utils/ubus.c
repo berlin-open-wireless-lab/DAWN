@@ -433,6 +433,11 @@ static int handle_assoc_req(struct blob_attr *msg) {
         dawnlog_debug("Association entry: ");
         print_client_req_entry(DAWNLOG_DEBUG, assoc_req);
 
+        // A client that (re)associates may be asked to move again
+        dawn_mutex_lock(&client_array_mutex);
+        kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
+        dawn_mutex_unlock(&client_array_mutex);
+
         if (dawn_metric.eval_assoc_req <= 0) {
             dawnlog_trace(MACSTR " Allow association due to not evaluating requests", MAC2STR(assoc_req->client_addr.u8));
         }
@@ -725,6 +730,8 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         ret = handle_deauth_req(b.head);
     } else if (strncmp(method, "beacon-report", 12) == 0) {
         ret = handle_beacon_rep(b.head);
+    } else if (strcmp(method, "bss-transition-response") == 0) {
+        ret = handle_bss_transition_response(b.head);
     }
 
     blob_buf_free(&b);
@@ -1898,6 +1905,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "deny_auth_reason", dawn_metric.deny_auth_reason);
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
+    blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);

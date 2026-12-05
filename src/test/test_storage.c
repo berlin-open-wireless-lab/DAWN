@@ -27,6 +27,8 @@ void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
 
 // Calls of the stubs below, checked and reset by expect_btm / expect_beacon_requests
 static int btm_requests = 0;
+static int btm_ignore = 0; // clients stay on their AP after a BSS transition request
+static int btm_answer = 0; // ... but answer it
 static int beacon_requests = 0;
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id)
@@ -50,7 +52,10 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
     printf("bss_transition_request() was called...\n");
     btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (btm_answer)
+        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+
+    if (neighbor_list != NULL && !btm_ignore)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client* mc = client_array_get_client(client_addr);
@@ -77,8 +82,12 @@ int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct
 int ret = 0;
 
     printf("wnm_disassoc_imminent() was called...\n");
+    btm_requests++;
 
-    if (neighbor_list != NULL)
+    if (btm_answer)
+        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
+
+    if (neighbor_list != NULL && !btm_ignore)
     {
         // Fake a client being disassociated and then rejoining on the recommended neighbor
         client *mc = client_array_get_client(client_addr);
@@ -658,6 +667,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.deny_auth_reason = 1;
                     dawn_metric.deny_assoc_reason = 17;
                     dawn_metric.min_number_to_kick = 3;
+                    dawn_metric.max_kick_requests = 3;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -696,6 +706,9 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_auth_reason=", 17)) load_int(&dawn_metric.deny_auth_reason, fn + 17);
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
+                else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
+                else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
+                else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
                 else if (!strncmp(fn, "set_hostapd_nr=", 15)) load_int(&dawn_metric.set_hostapd_nr, fn + 15);
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
@@ -950,6 +963,23 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 load_u32(&kick_id, argv[2]);
 
                 while ((kick_clients(kick_mac, kick_id) != 0) && safety_count--);
+            }
+        }
+        else if (strcmp(*argv, "kick_request_forget") == 0)
+        {
+            // kick_request_forget <bssid> <client>: as on an answer, deauth or (re)association of the client
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                struct dawn_mac client_mac;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                hwaddr_aton(argv[2], client_mac.u8);
+
+                dawn_mutex_lock(&client_array_mutex);
+                kick_request_forget(bssid_mac, client_mac);
+                dawn_mutex_unlock(&client_array_mutex);
             }
         }
         else if (strcmp(*argv, "better_ap_available") == 0)

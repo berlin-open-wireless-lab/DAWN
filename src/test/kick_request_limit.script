@@ -1,0 +1,81 @@
+# Limit of unanswered BSS transition requests to a client (max_kick_requests)
+dawn default
+dawn kicking=2 min_number_to_kick=1 bandwidth_threshold=0 set_hostapd_nr=0 rssi_center=-70 btm_ignore=1 max_kick_requests=0
+
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=lim neighbors=111111000001
+ap bssid=11:11:11:00:00:02 freq=5500 ssid=lim neighbors=111111000002
+
+# No limit: a client that stays is asked on every evaluation.  "kick" repeats
+# kick_clients() until no client was kicked, at most 1001 times.
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:01 signal=-80 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 1001
+expect_client c1:00:00:00:00:01 11:11:11:00:00:01
+
+# The default limit of 3: three requests without an answer, then the client is
+# left alone
+dawn max_kick_requests=3
+kick 11:11:11:00:00:01 0
+expect_btm 3
+kick 11:11:11:00:00:01 0
+expect_btm 0
+
+# A second client with a low signal is still asked, and also three times
+client client=c1:00:00:00:00:02 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:02 signal=-80 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 3
+kick 11:11:11:00:00:01 0
+expect_btm 0
+
+# The first client reconnects: it is asked again
+kick_request_forget 11:11:11:00:00:01 c1:00:00:00:00:01
+kick 11:11:11:00:00:01 0
+expect_btm 3
+
+# A client that answers, here by staying as it rejects the request, is not
+# limited
+dawn btm_answer=1
+client client=c1:00:00:00:00:04 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:04 signal=-80 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 1001
+dawn btm_answer=0
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:04 signal=-60 freq=5180
+
+# A client that follows the request is not limited on the next AP
+dawn btm_ignore=0
+client client=c1:00:00:00:00:03 bssid=11:11:11:00:00:01 freq=5180
+probe bssid=11:11:11:00:00:01 client=c1:00:00:00:00:03 signal=-80 freq=5180
+kick 11:11:11:00:00:01 0
+expect_btm 1
+expect_client c1:00:00:00:00:03 11:11:11:00:00:02
+
+# The same with the 802.11v kick of the RSSI comparison (kicking=1), where
+# the client entry is deleted by the kick and comes back from hostapd
+dawn kicking=1 btm_ignore=1 max_kick_requests=2
+ap bssid=22:22:22:00:00:01 freq=5180 ssid=cmp neighbors=222222000001
+ap bssid=22:22:22:00:00:02 freq=5500 ssid=cmp neighbors=222222000002
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+probe bssid=22:22:22:00:00:01 client=c2:00:00:00:00:01 signal=-85 freq=5180
+probe bssid=22:22:22:00:00:02 client=c2:00:00:00:00:01 signal=-50 freq=5500
+kick 22:22:22:00:00:01 0
+expect_btm 1
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+kick 22:22:22:00:00:01 0
+expect_btm 1
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+kick 22:22:22:00:00:01 0
+expect_btm 0
+expect_client c2:00:00:00:00:01 22:22:22:00:00:01
+
+# The client leaves without a deauth and is missing for two evaluations:
+# it is forgotten, and asked again when it is back
+faketime add 1000
+remove_old_client_entries 10
+kick 22:22:22:00:00:01 0
+kick 22:22:22:00:00:01 0
+client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
+kick 22:22:22:00:00:01 0
+expect_btm 1
