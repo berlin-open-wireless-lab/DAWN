@@ -741,8 +741,21 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                     }
 
                     // A BSS transition request without candidates gives the client nowhere to go
-                    if (kick_nr_list)
+                    if (kick_nr_list) {
+                        // We don't know if one of the other APs is better for the client.
+                        // Propose the current AP as well, ahead of them, so that the client
+                        // can stay if it finds none.
+                        struct kicking_nr* own_entry = dawn_malloc(sizeof(struct kicking_nr));
+
+                        if (own_entry) {
+                            own_entry->nr_ap = kicking_ap;
+                            own_entry->score = 0;
+                            own_entry->next = kick_nr_list;
+                            kick_nr_list = own_entry;
+                        }
+
                         kick_type = 2;
+                    }
                     else
                         dawnlog_info("Client " MACSTR ": No other AP to propose\n", MAC2STR(j->client_addr.u8));
                 }

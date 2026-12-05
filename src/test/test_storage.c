@@ -29,6 +29,7 @@ void ubus_set_nr_from_clients(struct kicking_nr* ap_list) {
 static int btm_requests = 0;
 static int btm_ignore = 0; // clients stay on their AP after a BSS transition request
 static int btm_answer = 0; // ... but answer it
+static char btm_first[13] = ""; // BSSID of the first AP proposed by the last BSS transition request
 static int beacon_requests = 0;
 
 int ubus_send_beacon_request(client *c, ap *a, int d, int id)
@@ -51,6 +52,8 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
 
     printf("bss_transition_request() was called...\n");
     btm_requests++;
+
+    snprintf(btm_first, sizeof(btm_first), "%.12s", neighbor_list ? neighbor_list->nr_ap->neighbor_report : "");
 
     if (btm_answer)
         kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
@@ -1046,6 +1049,25 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     ret = -1;
 
                 *count = 0;
+            }
+        }
+        else if (strcmp(*argv, "expect_btm_first") == 0)
+        {
+            // expect_btm_first <bssid>: first AP proposed by the last BSS transition request
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                char expected[13];
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                snprintf(expected, sizeof(expected), "%02x%02x%02x%02x%02x%02x", bssid_mac.u8[0], bssid_mac.u8[1],
+                    bssid_mac.u8[2], bssid_mac.u8[3], bssid_mac.u8[4], bssid_mac.u8[5]);
+
+                int ok = strcasecmp(btm_first, expected) == 0;
+                printf("expect_btm_first: %s (expected %s) %s\n", btm_first, expected, ok ? "PASS" : "FAIL");
+                if (!ok)
+                    ret = -1;
             }
         }
         else if (strcmp(*argv, "expect_client") == 0)
