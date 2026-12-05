@@ -826,6 +826,10 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         else if (kick_type == 2)
                         {
                             bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration);
+
+                            // As after the 802.11v kick, which deletes the entry: a client
+                            // that stays has to be found again min_number_to_kick times
+                            j->kick_count = 0;
                         }
 
                         kicked_clients++;

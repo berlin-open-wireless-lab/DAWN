@@ -79,3 +79,21 @@ kick 22:22:22:00:00:01 0
 client client=c2:00:00:00:00:01 bssid=22:22:22:00:00:01 freq=5180
 kick 22:22:22:00:00:01 0
 expect_btm 1
+
+# A client that stays after a request of the absolute RSSI kick has to be
+# found min_number_to_kick times again before the next request
+dawn kicking=2 min_number_to_kick=3 max_kick_requests=0 btm_ignore=1
+ap bssid=33:33:33:00:00:01 freq=5180 ssid=cnt neighbors=333333000001
+ap bssid=33:33:33:00:00:02 freq=5500 ssid=cnt neighbors=333333000002
+client client=c3:00:00:00:00:01 bssid=33:33:33:00:00:01 freq=5180
+probe bssid=33:33:33:00:00:01 client=c3:00:00:00:00:01 signal=-80 freq=5180
+kick 33:33:33:00:00:01 0
+kick 33:33:33:00:00:01 0
+expect_btm 0
+kick 33:33:33:00:00:01 0
+expect_btm 1
+# "kick" has evaluated once more after the request, so this is the second time
+kick 33:33:33:00:00:01 0
+expect_btm 0
+kick 33:33:33:00:00:01 0
+expect_btm 1
