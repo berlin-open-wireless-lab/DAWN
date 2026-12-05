@@ -43,4 +43,6 @@ int handle_network_msg(char* msg);
 
 int handle_deauth_req(struct blob_attr* msg);
 
+int handle_bss_transition_response(struct blob_attr* msg);
+
 #endif

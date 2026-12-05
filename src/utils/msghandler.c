@@ -248,10 +248,30 @@ int handle_deauth_req(struct blob_attr* msg) {
     dawn_mutex_lock(&client_array_mutex);
 
     client_array_delete_bc(notify_req.bssid_addr, notify_req.client_addr);
+    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
 
     dawn_mutex_unlock(&client_array_mutex);
 
     dawnlog_debug("[WC] Deauth: %s\n", "deauth");
+
+    return 0;
+}
+
+// The client answered a BSS transition request.  Whatever the answer is, it
+// does listen to the requests.
+int handle_bss_transition_response(struct blob_attr* msg) {
+
+    dawnlog_debug_func("Entering...");
+
+    hostapd_notify_entry notify_req;
+    if (parse_to_hostapd_notify(msg, &notify_req))
+        return 0;
+
+    dawn_mutex_lock(&client_array_mutex);
+
+    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
+
+    dawn_mutex_unlock(&client_array_mutex);
 
     return 0;
 }
@@ -628,6 +648,7 @@ enum {
     UCI_DENY_ASSOC_REASON,
     UCI_USE_DRIVER_RECOG,
     UCI_MIN_NUMBER_TO_KICK,
+    UCI_MAX_KICK_REQUESTS,
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
@@ -668,6 +689,7 @@ enum {
     UCI_UPDATE_CHAN_UTIL,
     UCI_UPDATE_BEACON_REPORTS,
     UCI_CON_TIMEOUT,
+    UCI_REMOVE_KICK_REQUEST,
     __UCI_TIMES_MAX,
 };
 
@@ -690,6 +712,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_DENY_AUTH_REASON] = {.name = "deny_auth_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_DENY_ASSOC_REASON] = {.name = "deny_assoc_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
+        [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
@@ -726,6 +749,7 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
         [UCI_UPDATE_CHAN_UTIL] = {.name = "update_chan_util", .type = BLOBMSG_TYPE_INT32},
         [UCI_UPDATE_BEACON_REPORTS] = {.name = "update_beacon_reports", .type = BLOBMSG_TYPE_INT32},
         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
+        [UCI_REMOVE_KICK_REQUEST] = {.name = "remove_kick_request", .type = BLOBMSG_TYPE_INT32},
 };
 
 static void set_uci_item(char* m, struct blob_attr* a)
@@ -802,6 +826,12 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     sprintf(cmd_buffer, "dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
     uci_set_network(cmd_buffer);
+
+    // An older DAWN instance does not send this
+    if (tb_metric[UCI_MAX_KICK_REQUESTS]) {
+        sprintf(cmd_buffer, "dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+        uci_set_network(cmd_buffer);
+    }
 
     sprintf(cmd_buffer, "dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
     uci_set_network(cmd_buffer);
@@ -909,6 +939,9 @@ static int handle_uci_config(struct blob_attr* msg) {
     set_uci_item("dawn.@times[0].update_beacon_reports=%d", tb_times[UCI_UPDATE_BEACON_REPORTS]);
 
     set_uci_item("dawn.@times[0].con_timeout=%d", tb_times[UCI_CON_TIMEOUT]);
+
+    // An older DAWN instance does not send this
+    set_uci_item("dawn.@times[0].remove_kick_request=%d", tb_times[UCI_REMOVE_KICK_REQUEST]);
 
     uci_reset();
     dawn_metric = uci_get_dawn_metric();
