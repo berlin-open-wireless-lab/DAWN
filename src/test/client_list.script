@@ -1,0 +1,29 @@
+# A client list of an AP drops the clients of that AP which it does not have
+dawn default
+
+ap bssid=11:11:11:00:00:01 freq=5180 ssid=lst neighbors=111111000001
+ap bssid=11:11:11:00:00:02 freq=5500 ssid=lst neighbors=111111000002
+
+faketime set 1000
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+client client=c1:00:00:00:00:02 bssid=11:11:11:00:00:01 freq=5180
+client client=c1:00:00:00:00:03 bssid=11:11:11:00:00:02 freq=5500
+
+# The next list of the first AP has only the first client
+faketime set 1010
+client client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 freq=5180
+remove_stale_clients 11:11:11:00:00:01 1010
+expect_client c1:00:00:00:00:01 11:11:11:00:00:01
+expect_no_client c1:00:00:00:00:02
+
+# The client of the other AP is older than the list, but not on that AP
+expect_client c1:00:00:00:00:03 11:11:11:00:00:02
+
+# A list with the same time stamp as the entry keeps it
+remove_stale_clients 11:11:11:00:00:01 1010
+expect_client c1:00:00:00:00:01 11:11:11:00:00:01
+
+# An empty list drops the last client of the AP
+remove_stale_clients 11:11:11:00:00:01 1011
+expect_no_client c1:00:00:00:00:01
+expect_client c1:00:00:00:00:03 11:11:11:00:00:02
