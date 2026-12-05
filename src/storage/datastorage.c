@@ -1406,6 +1406,25 @@ void remove_old_client_entries(time_t current_time, long long int threshold) {
     }
 }
 
+// A client list of an AP is complete: drop the clients of that AP which the
+// list did not refresh.  list_time is the time just before the list was applied.
+void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time) {
+    dawnlog_debug_func("Entering...");
+
+    dawn_mutex_require(&client_array_mutex);
+    client **i = &client_set_bc;
+    while (*i != NULL) {
+        if (mac_is_equal_bb((*i)->bssid_addr, bssid_mac) && (*i)->time < list_time) {
+            dawnlog_info("Client " MACSTR ": no longer in the client list of " MACSTR "\n",
+                MAC2STR((*i)->client_addr.u8), MAC2STR(bssid_mac.u8));
+            client_array_unlink_entry(i, false);
+        }
+        else {
+            i = &((*i)->next_entry_bc);
+        }
+    }
+}
+
 void remove_old_probe_entries(time_t current_time, long long int threshold) {
     dawnlog_debug_func("Entering...");
 

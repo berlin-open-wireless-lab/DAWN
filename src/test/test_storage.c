@@ -601,6 +601,21 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 remove_old_client_entries(faketime, atol(argv[1]));
             }
         }
+        else if (strcmp(*argv, "remove_stale_clients") == 0)
+        {
+            // remove_stale_clients <bssid> <list time>: as after a client list of the AP
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+
+                dawn_mutex_lock(&client_array_mutex);
+                remove_stale_client_entries(bssid_mac, atol(argv[2]));
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
         else if (strcmp(*argv, "remove_old_probe_entries") == 0)
         {
             args_required = 2;
@@ -1067,6 +1082,24 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 int ok = strcasecmp(btm_first, expected) == 0;
                 printf("expect_btm_first: %s (expected %s) %s\n", btm_first, expected, ok ? "PASS" : "FAIL");
                 if (!ok)
+                    ret = -1;
+            }
+        }
+        else if (strcmp(*argv, "expect_no_client") == 0)
+        {
+            // expect_no_client <client>: client is not associated to any AP
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac client_mac;
+
+                hwaddr_aton(argv[1], client_mac.u8);
+
+                client* c = client_array_get_client(client_mac);
+
+                printf("expect_no_client: %s on " MACSTR " %s\n", argv[1],
+                    MAC2STR(c ? c->bssid_addr.u8 : dawn_mac_null.u8), c ? "FAIL" : "PASS");
+                if (c)
                     ret = -1;
             }
         }

@@ -338,6 +338,8 @@ probe_entry* probe_array_update_rssi(struct dawn_mac client_addr, ap* this_ap, u
 
 void remove_old_client_entries(time_t current_time, long long int threshold);
 
+void remove_stale_client_entries(struct dawn_mac bssid_mac, time_t list_time);
+
 client* client_array_update_entry(client* entry, time_t expiry);
 
 client *insert_client_to_array(client *entry, time_t expiry);

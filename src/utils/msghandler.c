@@ -531,9 +531,20 @@ int parse_to_clients(struct blob_attr* msg) {
     // Get clients
     if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ]) {
         int num_stations = 0;
+        time_t list_time = time(0);
+        struct dawn_mac list_bssid;
+
         num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
             blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
             blobmsg_get_u8(tb[CLIENT_TABLE_HT]), blobmsg_get_u8(tb[CLIENT_TABLE_VHT]));
+
+        // The list is complete.  A client that left with an FT roam is not
+        // reported as deauthenticated, it is just no longer in the list.
+        if (!hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), list_bssid.u8)) {
+            dawn_mutex_lock(&client_array_mutex);
+            remove_stale_client_entries(list_bssid, list_time);
+            dawn_mutex_unlock(&client_array_mutex);
+        }
 
         // Get AP
         ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
