@@ -261,6 +261,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .eval_probe_req = 0,
         // CONFIG-G: min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]
         .min_number_to_kick = 3,
+        // CONFIG-G: max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit
+        .max_kick_requests = 3,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
         .set_hostapd_nr = 0,
         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)
@@ -341,6 +343,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, deny_assoc_reason);
         DAWN_SET_CONFIG_INT(ret, global_s, eval_probe_req);
         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
+        DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);
         DAWN_SET_CONFIG_INT(ret, global_s, max_station_diff);

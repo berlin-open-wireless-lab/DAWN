@@ -144,6 +144,7 @@ enum {
     BEACON_REP_ANTENNA_ID,
     BEACON_REP_PARENT_TSF,
     BEACON_REP_SSID,
+    BEACON_REP_REP_MODE,
     __BEACON_REP_MAX,
 };
 
@@ -160,6 +161,7 @@ static const struct blobmsg_policy beacon_rep_policy[__BEACON_REP_MAX] = {
         [BEACON_REP_ANTENNA_ID] = {.name = "antenna-id", .type = BLOBMSG_TYPE_INT16},
         [BEACON_REP_PARENT_TSF] = {.name = "parent-tsf", .type = BLOBMSG_TYPE_INT16},
         [BEACON_REP_SSID] = {.name = "ssid", .type = BLOBMSG_TYPE_STRING},
+        [BEACON_REP_REP_MODE] = {.name = "rep-mode", .type = BLOBMSG_TYPE_INT16},
 };
 
 enum {
@@ -282,10 +284,23 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
 
     blobmsg_parse(beacon_rep_policy, __BEACON_REP_MAX, tb, blob_data(msg), blob_len(msg));
 
-    if (!tb[BEACON_REP_BSSID] ||
+    if (tb[BEACON_REP_ADDR] && !tb[BEACON_REP_RCPI] && !tb[BEACON_REP_RSNI] && !tb[BEACON_REP_CHANNEL])
+    {
+        /* hostapd passes on a report which has no Measurement Report
+         * field. The Measurement Report Mode says why there is none.
+         * The bssid is no test for it: hostapd_notify() adds that of
+         * the BSS which received the report. */
+        int mode = tb[BEACON_REP_REP_MODE] ? blobmsg_get_u16(tb[BEACON_REP_REP_MODE]) : 0;
+
+        dawnlog_debug("BEACON report from %s: %s\n", (char *) blobmsg_data(tb[BEACON_REP_ADDR]),
+                      (mode & 0x04) ? "measurement refused" :
+                      (mode & 0x02) ? "client incapable of the measurement" :
+                      (mode & 0x01) ? "request arrived too late" :
+                      "BSS not heard");
+    }
+    else if (!tb[BEACON_REP_BSSID] ||
         !tb[BEACON_REP_ADDR] ||
-        /* Refused/incapable measurements may have no measurement body.
-         * Validate every field below before using blobmsg_get_u16(). */
+        /* Validate every field below before using blobmsg_get_u16(). */
         !tb[BEACON_REP_RCPI] ||
         !tb[BEACON_REP_RSNI] ||
         !tb[BEACON_REP_CHANNEL] ||
@@ -432,6 +447,11 @@ static int handle_assoc_req(struct blob_attr *msg) {
     {
         dawnlog_debug("Association entry: ");
         print_client_req_entry(DAWNLOG_DEBUG, assoc_req);
+
+        // A client that (re)associates may be asked to move again
+        dawn_mutex_lock(&client_array_mutex);
+        kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
+        dawn_mutex_unlock(&client_array_mutex);
 
         if (dawn_metric.eval_assoc_req <= 0) {
             dawnlog_trace(MACSTR " Allow association due to not evaluating requests", MAC2STR(assoc_req->client_addr.u8));
@@ -725,6 +745,8 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         ret = handle_deauth_req(b.head);
     } else if (strncmp(method, "beacon-report", 12) == 0) {
         ret = handle_beacon_rep(b.head);
+    } else if (strcmp(method, "bss-transition-response") == 0) {
+        ret = handle_bss_transition_response(b.head);
     }
 
     blob_buf_free(&b);
@@ -1898,6 +1920,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "deny_auth_reason", dawn_metric.deny_auth_reason);
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
+    blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);

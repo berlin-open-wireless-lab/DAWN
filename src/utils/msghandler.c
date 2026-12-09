@@ -248,10 +248,30 @@ int handle_deauth_req(struct blob_attr* msg) {
     dawn_mutex_lock(&client_array_mutex);
 
     client_array_delete_bc(notify_req.bssid_addr, notify_req.client_addr);
+    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
 
     dawn_mutex_unlock(&client_array_mutex);
 
     dawnlog_debug("[WC] Deauth: %s\n", "deauth");
+
+    return 0;
+}
+
+// The client answered a BSS transition request.  Whatever the answer is, it
+// does listen to the requests.
+int handle_bss_transition_response(struct blob_attr* msg) {
+
+    dawnlog_debug_func("Entering...");
+
+    hostapd_notify_entry notify_req;
+    if (parse_to_hostapd_notify(msg, &notify_req))
+        return 0;
+
+    dawn_mutex_lock(&client_array_mutex);
+
+    kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
+
+    dawn_mutex_unlock(&client_array_mutex);
 
     return 0;
 }
@@ -483,6 +503,11 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
         blobmsg_parse(client_policy, __CLIENT_MAX, tb, blobmsg_data(attr), blobmsg_len(attr));
         //char* str = blobmsg_format_json_indent(attr, true, -1);
 
+        // hostapd keeps a station which it has disassociated in its list
+        // until it deauthenticates it, which can be half a minute later.
+        if (tb[CLIENT_ASSOC] && !blobmsg_get_u8(tb[CLIENT_ASSOC]))
+            continue;
+
         dump_client(tb, str2mac((char*)hdr->name), bssid_addr, freq, ht_supported, vht_supported);
         station_count++;
     }
@@ -511,9 +536,20 @@ int parse_to_clients(struct blob_attr* msg) {
     // Get clients
     if (tb[CLIENT_TABLE] && tb[CLIENT_TABLE_BSSID] && tb[CLIENT_TABLE_FREQ]) {
         int num_stations = 0;
+        time_t list_time = time(0);
+        struct dawn_mac list_bssid;
+
         num_stations = dump_client_table(blobmsg_data(tb[CLIENT_TABLE]), blobmsg_data_len(tb[CLIENT_TABLE]),
             blobmsg_data(tb[CLIENT_TABLE_BSSID]), blobmsg_get_u32(tb[CLIENT_TABLE_FREQ]),
             blobmsg_get_u8(tb[CLIENT_TABLE_HT]), blobmsg_get_u8(tb[CLIENT_TABLE_VHT]));
+
+        // The list is complete.  A client that left with an FT roam is not
+        // reported as deauthenticated, it is just no longer in the list.
+        if (!hwaddr_aton(blobmsg_data(tb[CLIENT_TABLE_BSSID]), list_bssid.u8)) {
+            dawn_mutex_lock(&client_array_mutex);
+            remove_stale_client_entries(list_bssid, list_time);
+            dawn_mutex_unlock(&client_array_mutex);
+        }
 
         // Get AP
         ap *ap_entry = dawn_malloc(sizeof(struct ap_s));
@@ -628,6 +664,7 @@ enum {
     UCI_DENY_ASSOC_REASON,
     UCI_USE_DRIVER_RECOG,
     UCI_MIN_NUMBER_TO_KICK,
+    UCI_MAX_KICK_REQUESTS,
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
@@ -690,6 +727,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_DENY_AUTH_REASON] = {.name = "deny_auth_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_DENY_ASSOC_REASON] = {.name = "deny_assoc_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
+        [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
@@ -802,6 +840,12 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     sprintf(cmd_buffer, "dawn.global.min_number_to_kick=%d", blobmsg_get_u32(tb_metric[UCI_MIN_NUMBER_TO_KICK]));
     uci_set_network(cmd_buffer);
+
+    // An older DAWN instance does not send this
+    if (tb_metric[UCI_MAX_KICK_REQUESTS]) {
+        sprintf(cmd_buffer, "dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+        uci_set_network(cmd_buffer);
+    }
 
     sprintf(cmd_buffer, "dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
     uci_set_network(cmd_buffer);

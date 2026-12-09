@@ -160,6 +160,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |eval_probe_req|Control whether PROBE frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
 |kicking|Method to select clients to move to better AP|0 = Disabled; 1 = RSSI Comparison; 2 = Absolute RSSI; [3 = Both]. See note 1.|
 |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
+|max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects|[3]; 0 = No limit|
 |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
 |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|
 |min_probe_count|Number of times a client should retry PROBE before acceptance| [3] See Note 1.|
