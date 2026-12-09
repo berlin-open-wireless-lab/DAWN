@@ -503,6 +503,11 @@ dump_client_table(struct blob_attr* head, int len, const char* bssid_addr, uint3
         blobmsg_parse(client_policy, __CLIENT_MAX, tb, blobmsg_data(attr), blobmsg_len(attr));
         //char* str = blobmsg_format_json_indent(attr, true, -1);
 
+        // hostapd keeps a station which it has disassociated in its list
+        // until it deauthenticates it, which can be half a minute later.
+        if (tb[CLIENT_ASSOC] && !blobmsg_get_u8(tb[CLIENT_ASSOC]))
+            continue;
+
         dump_client(tb, str2mac((char*)hdr->name), bssid_addr, freq, ht_supported, vht_supported);
         station_count++;
     }
