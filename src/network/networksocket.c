@@ -14,14 +14,16 @@
 
 
 /* Network Defines */
-#define MAX_RECV_STRING 2048
+// The largest UDP payload.  A client table of a BSS with a few stations is
+// already larger than the 2048 bytes this used to be.
+#define MAX_RECV_STRING 65536
 
 /* Network Attributes */
 static int sock;
 static struct sockaddr_in addr;
 static const char *ip;
 static unsigned short port;
-static char recv_string[MAX_RECV_STRING + 1];
+static char *recv_string;
 static int recv_string_len;
 static int multicast_socket;
 
@@ -65,8 +67,15 @@ int init_socket_runopts(const char *_ip, int _port, int _multicast_socket) {
 // TODO: Will all messages arrive in a single read? Borrow looping partial read from tcpsocket.c?
 static void* receive_msg_inner(void* args, bool is_enc) {
 
+    recv_string = dawn_malloc(MAX_RECV_STRING + 1);
+    if (!recv_string) {
+        dawnlog_error("Could not allocate the receive buffer, no sync messages will be received!\n");
+        return NULL;
+    }
+
     while (1) {
-        recv_string_len = recvfrom(sock, recv_string, MAX_RECV_STRING, 0, NULL, 0);
+        // MSG_TRUNC: return the real length of a datagram that does not fit
+        recv_string_len = recvfrom(sock, recv_string, MAX_RECV_STRING, MSG_TRUNC, NULL, 0);
 
         //FIXME: Next few lines look a bit mangled, with odd strlen() tests, etc...
         if (recv_string_len < 0) {
@@ -74,9 +83,22 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             continue;
         }
 
+        // An empty datagram is valid UDP, not a closed connection.  It and
+        // every other bad datagram below is dropped: returning would end
+        // this thread and with it all sync reception.
         if (recv_string_len == 0) {
-            return 0;
+            continue;
         }
+
+        if (recv_string_len > MAX_RECV_STRING) {
+            dawnlog_error("Received network error: datagram of %d bytes is too long, dropped\n", recv_string_len);
+            continue;
+        }
+
+        // The buffer is reused, so terminate this datagram: an encrypted one
+        // is sent without a terminator, and the tail of a longer earlier
+        // datagram would otherwise be taken as part of it
+        recv_string[recv_string_len] = '\0';
 
         char* final_msg = NULL;
         if (!is_enc)
@@ -85,22 +107,28 @@ static void* receive_msg_inner(void* args, bool is_enc) {
         }
         else
         {
-            size_t gcrypt_max_len = B64_DECODE_LEN(strlen(recv_string));
+            size_t gcrypt_max_len = B64_DECODE_LEN(recv_string_len);
             char* gcrypt_buf = dawn_malloc(gcrypt_max_len);
             if (!gcrypt_buf) {
                 dawnlog_error("Received network error: not enough memory\n");
-                return 0;
+                continue;
             }
 
-            size_t gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
+            int gcrypt_len = b64_decode(recv_string, gcrypt_buf, gcrypt_max_len);
+            if (gcrypt_len < 0) {
+                dawnlog_error("Received network error: invalid base64\n");
+                dawn_free(gcrypt_buf);
+                continue;
+            }
+
             final_msg = gcrypt_decrypt_msg(gcrypt_buf, gcrypt_len);
 
             dawn_free(gcrypt_buf);
             gcrypt_buf = NULL;
 
             if (!final_msg) {
-                dawnlog_error("Received network error: not enough memory\n");
-                return 0;
+                dawnlog_error("Received network error: cannot decrypt message\n");
+                continue;
             }
         }
 
@@ -113,6 +141,8 @@ static void* receive_msg_inner(void* args, bool is_enc) {
             final_msg = NULL;
         }
     }
+
+    return NULL;
 }
 
 void* receive_msg(void* args) {
