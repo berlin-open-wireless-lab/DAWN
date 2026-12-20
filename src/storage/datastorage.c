@@ -716,10 +716,22 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
         int kick_type = 0;
         int own_score = 0;
 
-        if (mac_find_entry(j->client_addr)) {
+        bool mac_listed = mac_find_entry(j->client_addr);
+        // Leave a client alone right after it joined this AP, which is also
+        // where a kick sent it: what other APs heard of it before is stale
+        bool holddown = !mac_listed && j->time - j->connected_since < dawn_metric.steer_holddown;
+
+        if (mac_listed) {
             dawnlog_info("Client " MACSTR ": Suppressing check due to MAC list entry\n", MAC2STR(j->client_addr.u8));
         }
-        else {
+        else if (holddown) {
+            dawnlog_info("Client " MACSTR ": Joined %d s ago, not steering for %d s after joining\n",
+                MAC2STR(j->client_addr.u8), (int)(j->time - j->connected_since), dawn_metric.steer_holddown);
+        }
+
+        // During the hold-down, still collect the candidates for the local
+        // neighbor report
+        if (!mac_listed && (!holddown || dawn_metric.set_hostapd_nr == 2)) {
             dawn_mutex_require(&probe_array_mutex);
             probe_entry* own_probe = probe_array_get_entry(j->client_addr, kicking_ap->bssid_addr);
 
@@ -747,7 +759,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                 }
             }
            
-            if ((kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
+            if (!holddown && (kick_type == 0) && own_probe && (dawn_metric.kicking & 2) == 2) {
                 int band = get_band(own_probe->freq);
 
                 // signal is unsigned and 0 if unknown, which used to count as low
@@ -789,8 +801,11 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
             }
         }
 
+        if (holddown) {
+            // Not steering, logged above
+        }
         // better ap available
-        if (kick_type > 0) {
+        else if (kick_type > 0) {
 
             // kick after algorithm decided to kick several times
             // + rssi is changing a lot
@@ -1114,7 +1129,7 @@ probe_entry* probe_array_update_rssi(struct dawn_mac client_addr, ap* connected_
     }
 
     dawn_mutex_require(&probe_array_mutex);
-    probe_entry* probe_req_new = dawn_malloc(sizeof(probe_entry));
+    probe_entry* probe_req_new = dawn_calloc(1, sizeof(probe_entry));
     probe_entry* probe_req_updated = NULL;
 
     if (probe_req_new) {
@@ -1220,7 +1235,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
             if (inc_probe_count)
                 (*node_ref)->counter++;
 
-            entry->rssi_timestamp = expiry;
+            (*node_ref)->rssi_timestamp = expiry;
 
             // BEACON reports don't have these fields, so only update them from PROBE
             (*node_ref)->signal = entry->signal;
@@ -1237,7 +1252,7 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
             // FIXME: Equivalent to inserting BEACON based entry
             (*node_ref)->counter = dawn_metric.min_probe_count;
 
-            entry->rcpi_timestamp = expiry;
+            (*node_ref)->rcpi_timestamp = expiry;
 
             // PROBE reports don't have these fields, so only update them from BEACOM
             if (entry->rcpi != -1)
@@ -1253,7 +1268,11 @@ probe_entry* insert_to_probe_array(probe_entry* entry, int inc_probe_count, int 
     {
         dawnlog_debug("Adding...\n");
 
-        if (inc_probe_count && !is_beacon)
+        // A BEACON report shows the client is there, like the update branch
+        // above treats it
+        if (is_beacon)
+            entry->counter = dawn_metric.min_probe_count;
+        else if (inc_probe_count)
             entry->counter = 1;
         else
             entry->counter = 0;
@@ -1486,10 +1505,12 @@ void remove_old_probe_entries(time_t current_time, long long int threshold) {
             probe_entry* victim = *i;
 
             *i = victim->next_probe;
+            probe_set.node_count--;
 
             if (*s == victim)
             {
                 *s = victim->next_probe_skip;
+                probe_set.skip_count--;
             }
 
             dawn_free(victim);
@@ -1538,6 +1559,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         // Swap entries if same BSSID + MAC...
         old_entry = *entry_pos;
         entry->kick_count = old_entry->kick_count;  // TODO: Not sure we need to keep this...
+        entry->connected_since = old_entry->connected_since;
 
         entry->next_entry_bc = old_entry->next_entry_bc;
         old_entry->next_entry_bc = NULL;
@@ -1548,6 +1570,7 @@ client* client_array_update_entry(client* entry, time_t expiry) {
         dawnlog_debug_func("Adding entry...");
         // ... or add if new
         entry->kick_count = 0;
+        entry->connected_since = expiry;
 
         entry->next_entry_bc = *entry_pos;
         *entry_pos = entry;
@@ -1567,6 +1590,7 @@ client *insert_client_to_array(client *entry, time_t expiry) {
     if (*client_tmp == NULL || !mac_is_equal_bb(entry->bssid_addr, (*client_tmp)->bssid_addr) || !mac_is_equal_bb(entry->client_addr, (*client_tmp)->client_addr)) {
         entry->kick_count = 0;
         entry->time = expiry;
+        entry->connected_since = expiry;
 
         entry->next_entry_bc = *client_tmp;
         *client_tmp = entry;
@@ -1591,8 +1615,9 @@ void insert_macs_from_file() {
     fp = fopen("/tmp/dawn_mac_list", "r");
     if (fp == NULL)
     {
-        dawnlog_error("Failed opening MAC list file - quitting!\n");
-        exit(EXIT_FAILURE);
+        // Nothing has been added yet, e.g. on a fresh boot
+        dawnlog_info("No MAC list file, starting with an empty list\n");
+        return;
     }
 
     dawn_regmem(fp);

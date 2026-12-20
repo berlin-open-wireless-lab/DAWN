@@ -1,0 +1,40 @@
+# Probe entries live as long as they are refreshed (remove_probe), and the
+# list counters follow insertions and removals
+dawn default
+faketime set 1000
+
+# A PROBE, refreshed after 25 s, checked 10 s later with a 30 s timeout
+probe_insert client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 signal=-60 freq=5180
+faketime add 25
+probe_insert client=c1:00:00:00:00:01 bssid=11:11:11:00:00:01 signal=-62 freq=5180
+faketime add 10
+remove_old_probe_entries 30
+expect_probe c1:00:00:00:00:01 11:11:11:00:00:01 1
+
+# The same for a BEACON report
+probe_insert client=c2:00:00:00:00:01 bssid=11:11:11:00:00:01 rcpi=100 freq=5180 beacon=1
+faketime add 25
+probe_insert client=c2:00:00:00:00:01 bssid=11:11:11:00:00:01 rcpi=104 freq=5180 beacon=1
+faketime add 10
+remove_old_probe_entries 30
+expect_probe c2:00:00:00:00:01 11:11:11:00:00:01 1
+
+# Without refresh both expire
+faketime add 31
+remove_old_probe_entries 30
+expect_probe c1:00:00:00:00:01 11:11:11:00:00:01 0
+expect_probe c2:00:00:00:00:01 11:11:11:00:00:01 0
+expect_probe_count
+
+# Many insertions and removals
+probe_stress 2000
+remove_old_probe_entries 0
+expect_probe_count
+
+# A new entry from a BEACON report starts with min_probe_count, the client
+# has shown it is there; one from a PROBE starts with 1
+dawn min_probe_count=3
+probe_insert client=c3:00:00:00:00:01 bssid=11:11:11:00:00:01 rcpi=100 freq=5180 beacon=1
+expect_probe c3:00:00:00:00:01 11:11:11:00:00:01 1 3
+probe_insert client=c4:00:00:00:00:01 bssid=11:11:11:00:00:01 signal=-60 freq=5180
+expect_probe c4:00:00:00:00:01 11:11:11:00:00:01 1 1

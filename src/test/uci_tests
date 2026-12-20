@@ -1,0 +1,9 @@
+# Config tests, run by run_tests.sh with test_uci.
+#
+# <status> <test>
+#
+# status is "pass", or "xfail:<id>" while a known bug is not fixed yet;
+# <id> is the finding ID that the fixing commit names.  A passing xfail is an
+# error, so the fix commit must change its status to "pass".
+pass      reset-missing
+pass      daemon-noconfig
