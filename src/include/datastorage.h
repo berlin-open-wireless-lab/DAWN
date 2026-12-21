@@ -86,6 +86,9 @@ struct probe_metric_s {
     int kicking;
     int kicking_threshold;
     int duration;
+    int disassociation_imminent; // BSS transition request: ask the client to leave
+    int disassociation_timer; // beacon intervals
+    int validity_period; // beacon intervals
     int rrm_mode_mask;
     int rrm_mode_order[__RRM_BEACON_RQST_MODE_MAX];
 

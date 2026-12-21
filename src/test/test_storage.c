@@ -46,7 +46,7 @@ int send_set_probe(struct dawn_mac client_addr)
     return 0;
 }
 
-int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, uint32_t duration)
+int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold)
 {
     int ret = 0;
 
@@ -69,38 +69,6 @@ int bss_transition_request(uint32_t id, const struct dawn_mac client_addr, struc
             neighbor_list = neighbor_list->next;
         for (int n = 0; n < ETH_ALEN; n++)
             sscanf(neighbor_list->nr_ap->neighbor_report + n * 2, "%2hhx", mc->bssid_addr.u8 + n);
-        insert_client_to_array(mc, 0);
-        printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
-
-        // Tell caller not to change the arrays any further
-        ret = 1;
-    }
-
-    return ret;
-}
-
-
-int wnm_disassoc_imminent(uint32_t id, const struct dawn_mac client_addr, struct kicking_nr* neighbor_list, int threshold, uint32_t duration)
-{
-int ret = 0;
-
-    printf("wnm_disassoc_imminent() was called...\n");
-    btm_requests++;
-
-    if (btm_answer)
-        kick_request_forget(client_array_get_client(client_addr)->bssid_addr, client_addr);
-
-    if (neighbor_list != NULL && !btm_ignore)
-    {
-        // Fake a client being disassociated and then rejoining on the recommended neighbor
-        client *mc = client_array_get_client(client_addr);
-        mc = client_array_delete(mc, true);
-        // Originally, there was only one AP, not a list of them; that AP is at the tail of the list
-        // Use it to keep the results the same as before
-        while (neighbor_list && neighbor_list->next)
-            neighbor_list = neighbor_list->next;
-        for (int n=0; n < ETH_ALEN; n++)
-            sscanf(neighbor_list->nr_ap->neighbor_report + n*2, "%2hhx", mc->bssid_addr.u8 + n);
         insert_client_to_array(mc, 0);
         printf("BSS TRANSITION TO " NR_MACSTR "\n", NR_MAC2STR(neighbor_list->nr_ap->neighbor_report));
 
@@ -691,6 +659,9 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.disassoc_nr_length = 6;
                     dawn_metric.kicking = 0;
                     dawn_metric.duration = 0;
+                    dawn_metric.disassociation_imminent = 1;
+                    dawn_metric.disassociation_timer = 150;
+                    dawn_metric.validity_period = 150;
                     dawn_metric.rrm_mode_mask = WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE |
                                                 WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE |
                                                 WLAN_RRM_CAPS_BEACON_REPORT_TABLE;
@@ -732,6 +703,9 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "disassoc_nr_length=", 19)) load_int(&dawn_metric.disassoc_nr_length, fn + 19);
                 else if (!strncmp(fn, "kicking=", 8)) load_int(&dawn_metric.kicking, fn + 8);
                 else if (!strncmp(fn, "duration=", 9)) load_int(&dawn_metric.duration, fn + 9);
+                else if (!strncmp(fn, "disassociation_imminent=", 24)) load_int(&dawn_metric.disassociation_imminent, fn + 24);
+                else if (!strncmp(fn, "disassociation_timer=", 21)) load_int(&dawn_metric.disassociation_timer, fn + 21);
+                else if (!strncmp(fn, "validity_period=", 16)) load_int(&dawn_metric.validity_period, fn + 16);
                 else if (!strncmp(fn, "rrm_mode=", 9)) dawn_metric.rrm_mode_mask = parse_rrm_mode(dawn_metric.rrm_mode_order, fn + 9);
                 else {
                     printf("ERROR: Loading DAWN control metrics, but don't recognise assignment \"%s\"\n", fn);

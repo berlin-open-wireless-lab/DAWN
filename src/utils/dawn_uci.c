@@ -276,8 +276,14 @@ struct probe_metric_s uci_get_dawn_metric() {
         .bandwidth_threshold = 6,
         // CONFIG-G: chan_util_avg_period|Number of sampling periods to average channel utilization values over|[3]
         .chan_util_avg_period = 3,
-        // CONFIG-G: duration|802.11k BEACON request measurement duration (TUs), also used as the 802.11v BSS-TM disassociation_timer and validity_period.  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on|[150]
+        // CONFIG-G: duration|802.11k BEACON request measurement duration (TUs).  Must not be 0 because some clients refuse a zero-length measurement, leaving DAWN with no BEACON REPORT data to steer on|[150]
         .duration = 150,
+        // CONFIG-G: disassociation_imminent|Set the Disassociation Imminent bit of 802.11v BSS transition requests, i.e. tell the client to leave its current AP|[1]; 0 = advisory request
+        .disassociation_imminent = 1,
+        // CONFIG-G: disassociation_timer|802.11v BSS-TM disassociation timer (beacon intervals) after which hostapd disconnects a client that has not moved; 0 = no timer|[150]
+        .disassociation_timer = 150,
+        // CONFIG-G: validity_period|802.11v BSS-TM request validity period (beacon intervals)|[150]
+        .validity_period = 150,
         // CONFIG-G: rrm_mode|Preferred order for using Passive, Active or Table 802.11k BEACON information|[PAT] String of 'P', 'A' and / or 'T'
         .rrm_mode_mask = WLAN_RRM_CAPS_BEACON_REPORT_PASSIVE |
                          WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE |
@@ -353,6 +359,9 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, bandwidth_threshold);
         DAWN_SET_CONFIG_INT(ret, global_s, chan_util_avg_period);
         DAWN_SET_CONFIG_INT(ret, global_s, duration);
+        DAWN_SET_CONFIG_INT(ret, global_s, disassociation_imminent);
+        DAWN_SET_CONFIG_INT(ret, global_s, disassociation_timer);
+        DAWN_SET_CONFIG_INT(ret, global_s, validity_period);
         ret.rrm_mode_mask = parse_rrm_mode(ret.rrm_mode_order,
                                            uci_lookup_option_string(uci_ctx, global_s, "rrm_mode"));
         global_neighbors = uci_lookup_option(uci_ctx, global_s, "neighbors");

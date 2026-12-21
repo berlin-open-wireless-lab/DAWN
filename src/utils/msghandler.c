@@ -708,6 +708,9 @@ enum {
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
+    UCI_DISASSOCIATION_IMMINENT,
+    UCI_DISASSOCIATION_TIMER,
+    UCI_VALIDITY_PERIOD,
     UCI_RRM_MODE,
     UCI_BAND_METRICS,
     __UCI_METRIC_MAX
@@ -772,6 +775,9 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
+        [UCI_DISASSOCIATION_IMMINENT] = {.name = "disassociation_imminent", .type = BLOBMSG_TYPE_INT32},
+        [UCI_DISASSOCIATION_TIMER] = {.name = "disassociation_timer", .type = BLOBMSG_TYPE_INT32},
+        [UCI_VALIDITY_PERIOD] = {.name = "validity_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_RRM_MODE] = {.name = "rrm_mode", .type = BLOBMSG_TYPE_STRING},
         [UCI_BAND_METRICS] = {.name = "band_metrics", .type = BLOBMSG_TYPE_TABLE},
 };
@@ -840,12 +846,12 @@ static void set_uci_item(char* m, struct blob_attr* a)
     }
 }
 
-// True if every option of the policy is present in tb.  The option with the
-// index optional, if not -1, may be missing.
-static bool uci_all_present(const struct blobmsg_policy *policy, struct blob_attr **tb, int n, int optional)
+// True if every option of the policy is present in tb.  Options whose bit is
+// set in optional_mask may be missing.
+static bool uci_all_present(const struct blobmsg_policy *policy, struct blob_attr **tb, int n, uint32_t optional_mask)
 {
     for (int i = 0; i < n; i++)
-        if (policy[i].name && !tb[i] && i != optional)
+        if (policy[i].name && !tb[i] && !(optional_mask & (1u << i)))
             return false;
 
     return true;
@@ -862,8 +868,12 @@ static bool uci_config_complete(struct blob_attr **tb)
         return false;
 
     blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
-    // An older DAWN instance does not send max_kick_requests
-    if (!uci_all_present(uci_metric_policy, tb_metric, __UCI_METRIC_MAX, UCI_MAX_KICK_REQUESTS))
+    // Older DAWN instances do not send some of these
+    uint32_t optional = (1u << UCI_MAX_KICK_REQUESTS) |
+                        (1u << UCI_DISASSOCIATION_IMMINENT) |
+                        (1u << UCI_DISASSOCIATION_TIMER) |
+                        (1u << UCI_VALIDITY_PERIOD);
+    if (!uci_all_present(uci_metric_policy, tb_metric, __UCI_METRIC_MAX, optional))
         return false;
 
     int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
@@ -874,7 +884,7 @@ static bool uci_config_complete(struct blob_attr **tb)
 
         blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
                 blobmsg_data(attr), blobmsg_len(attr));
-        if (!uci_all_present(uci_band_metric_policy, tb_band_metric, __UCI_BAND_METRIC_MAX, -1))
+        if (!uci_all_present(uci_band_metric_policy, tb_band_metric, __UCI_BAND_METRIC_MAX, 0))
             return false;
     }
 
@@ -947,6 +957,16 @@ static int handle_uci_config(struct blob_attr* msg) {
     uci_set_fmt("dawn.global.set_hostapd_nr=%d", blobmsg_get_u32(tb_metric[UCI_SET_HOSTAPD_NR]));
 
     uci_set_fmt("dawn.global.duration=%d", blobmsg_get_u32(tb_metric[UCI_DURATION]));
+
+    // Older DAWN instances do not send these
+    if (tb_metric[UCI_DISASSOCIATION_IMMINENT])
+        uci_set_fmt("dawn.global.disassociation_imminent=%d", blobmsg_get_u32(tb_metric[UCI_DISASSOCIATION_IMMINENT]));
+
+    if (tb_metric[UCI_DISASSOCIATION_TIMER])
+        uci_set_fmt("dawn.global.disassociation_timer=%d", blobmsg_get_u32(tb_metric[UCI_DISASSOCIATION_TIMER]));
+
+    if (tb_metric[UCI_VALIDITY_PERIOD])
+        uci_set_fmt("dawn.global.validity_period=%d", blobmsg_get_u32(tb_metric[UCI_VALIDITY_PERIOD]));
 
     uci_set_fmt("dawn.global.rrm_mode=%s", rrm_mode);
 

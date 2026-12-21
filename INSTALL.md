@@ -35,17 +35,17 @@ uses to ask hostapd to tell clients to do things.
 
     ubus -v list hostapd.wlan0
 
-You should see at least the first of these two entires in the result (note
-that the parameter lists have been removed to make it clear what method names
-should be there):
+You should see this entry in the result (note that the parameter list has
+been removed to make it clear what method name should be there):
 
-     "wnm_disassoc_imminent":{...}
      "bss_transition_request":{...}
 
-`wnm_disassoc_imminent` is used by the RSSI Comparison algorithm, while
-`bss_transition_request` is used by the Absolute RSSI algorihm.  If you don't
-see the relevant method then the respective algorithm will not work. See the
-Configuration page for furhter details on what this means.
+DAWN uses `bss_transition_request` for both the RSSI Comparison and the
+Absolute RSSI algorithms.  The `disassociation_imminent`,
+`disassociation_timer` and `validity_period` options of the global metric
+control what the request asks the client to do.  If you don't see the method
+then neither algorithm will work. See the Configuration page for further
+details on what this means.
 
 ### Install DAWN
 The published version of DAWN should install easily:
