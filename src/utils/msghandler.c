@@ -253,6 +253,7 @@ int handle_deauth_req(struct blob_attr* msg) {
 
     client_array_delete_bc(notify_req.bssid_addr, notify_req.client_addr);
     kick_request_forget(notify_req.bssid_addr, notify_req.client_addr);
+    beacon_refusal_forget(notify_req.bssid_addr, notify_req.client_addr);
 
     dawn_mutex_unlock(&client_array_mutex);
 
@@ -705,6 +706,7 @@ enum {
     UCI_USE_DRIVER_RECOG,
     UCI_MIN_NUMBER_TO_KICK,
     UCI_MAX_KICK_REQUESTS,
+    UCI_MAX_BEACON_REFUSALS,
     UCI_CHAN_UTIL_AVG_PERIOD,
     UCI_SET_HOSTAPD_NR,
     UCI_DURATION,
@@ -746,6 +748,7 @@ enum {
     UCI_UPDATE_BEACON_REPORTS,
     UCI_CON_TIMEOUT,
     UCI_REMOVE_KICK_REQUEST,
+    UCI_REMOVE_BEACON_REFUSAL,
     __UCI_TIMES_MAX,
 };
 
@@ -769,6 +772,7 @@ static const struct blobmsg_policy uci_metric_policy[__UCI_METRIC_MAX] = {
         [UCI_DENY_ASSOC_REASON] = {.name = "deny_assoc_reason", .type = BLOBMSG_TYPE_INT32},
         [UCI_MIN_NUMBER_TO_KICK] = {.name = "min_number_to_kick", .type = BLOBMSG_TYPE_INT32},
         [UCI_MAX_KICK_REQUESTS] = {.name = "max_kick_requests", .type = BLOBMSG_TYPE_INT32},
+        [UCI_MAX_BEACON_REFUSALS] = {.name = "max_beacon_refusals", .type = BLOBMSG_TYPE_INT32},
         [UCI_CHAN_UTIL_AVG_PERIOD] = {.name = "chan_util_avg_period", .type = BLOBMSG_TYPE_INT32},
         [UCI_SET_HOSTAPD_NR] = {.name = "set_hostapd_nr", .type = BLOBMSG_TYPE_INT32},
         [UCI_DURATION] = {.name = "duration", .type = BLOBMSG_TYPE_INT32},
@@ -806,6 +810,7 @@ static const struct blobmsg_policy uci_times_policy[__UCI_TIMES_MAX] = {
         [UCI_UPDATE_BEACON_REPORTS] = {.name = "update_beacon_reports", .type = BLOBMSG_TYPE_INT32},
         [UCI_CON_TIMEOUT] = {.name = "con_timeout", .type = BLOBMSG_TYPE_INT32},
         [UCI_REMOVE_KICK_REQUEST] = {.name = "remove_kick_request", .type = BLOBMSG_TYPE_INT32},
+        [UCI_REMOVE_BEACON_REFUSAL] = {.name = "remove_beacon_refusal", .type = BLOBMSG_TYPE_INT32},
 };
 
 // Format a UCI command and apply it.  A command that does not fit is not
@@ -840,13 +845,22 @@ static void set_uci_item(char* m, struct blob_attr* a)
     }
 }
 
-// True if every option of the policy is present in tb.  The option with the
-// index optional, if not -1, may be missing.
-static bool uci_all_present(const struct blobmsg_policy *policy, struct blob_attr **tb, int n, int optional)
+// True if every option of the policy is present in tb.  The options whose
+// indexes are in optional, a list which -1 ends, may be missing.
+static bool uci_all_present(const struct blobmsg_policy *policy, struct blob_attr **tb, int n, const int *optional)
 {
-    for (int i = 0; i < n; i++)
-        if (policy[i].name && !tb[i] && i != optional)
+    for (int i = 0; i < n; i++) {
+        const int *o = optional;
+
+        if (!policy[i].name || tb[i])
+            continue;
+
+        while (*o != -1 && *o != i)
+            o++;
+
+        if (*o == -1)
             return false;
+    }
 
     return true;
 }
@@ -857,13 +871,15 @@ static bool uci_config_complete(struct blob_attr **tb)
 {
     struct blob_attr* tb_metric[__UCI_METRIC_MAX];
     struct blob_attr *tb_band_metric[__UCI_BAND_METRIC_MAX], *attr;
+    static const int band_metric_optional[] = { -1 };
 
     if (!tb[UCI_TABLE_METRIC] || !tb[UCI_TABLE_TIMES])
         return false;
 
     blobmsg_parse(uci_metric_policy, __UCI_METRIC_MAX, tb_metric, blobmsg_data(tb[UCI_TABLE_METRIC]), blobmsg_len(tb[UCI_TABLE_METRIC]));
-    // An older DAWN instance does not send max_kick_requests
-    if (!uci_all_present(uci_metric_policy, tb_metric, __UCI_METRIC_MAX, UCI_MAX_KICK_REQUESTS))
+    // An older DAWN instance does not send these
+    static const int metric_optional[] = { UCI_MAX_KICK_REQUESTS, UCI_MAX_BEACON_REFUSALS, -1 };
+    if (!uci_all_present(uci_metric_policy, tb_metric, __UCI_METRIC_MAX, metric_optional))
         return false;
 
     int band_len = blobmsg_len(tb_metric[UCI_BAND_METRICS]);
@@ -874,7 +890,7 @@ static bool uci_config_complete(struct blob_attr **tb)
 
         blobmsg_parse(uci_band_metric_policy, __UCI_BAND_METRIC_MAX, tb_band_metric,
                 blobmsg_data(attr), blobmsg_len(attr));
-        if (!uci_all_present(uci_band_metric_policy, tb_band_metric, __UCI_BAND_METRIC_MAX, -1))
+        if (!uci_all_present(uci_band_metric_policy, tb_band_metric, __UCI_BAND_METRIC_MAX, band_metric_optional))
             return false;
     }
 
@@ -941,6 +957,9 @@ static int handle_uci_config(struct blob_attr* msg) {
     // An older DAWN instance does not send this
     if (tb_metric[UCI_MAX_KICK_REQUESTS])
         uci_set_fmt("dawn.global.max_kick_requests=%d", blobmsg_get_u32(tb_metric[UCI_MAX_KICK_REQUESTS]));
+
+    if (tb_metric[UCI_MAX_BEACON_REFUSALS])
+        uci_set_fmt("dawn.global.max_beacon_refusals=%d", blobmsg_get_u32(tb_metric[UCI_MAX_BEACON_REFUSALS]));
 
     uci_set_fmt("dawn.global.chan_util_avg_period=%d", blobmsg_get_u32(tb_metric[UCI_CHAN_UTIL_AVG_PERIOD]));
 
@@ -1030,6 +1049,8 @@ static int handle_uci_config(struct blob_attr* msg) {
 
     // An older DAWN instance does not send this
     set_uci_item("dawn.@times[0].remove_kick_request=%d", tb_times[UCI_REMOVE_KICK_REQUEST]);
+
+    set_uci_item("dawn.@times[0].remove_beacon_refusal=%d", tb_times[UCI_REMOVE_BEACON_REFUSAL]);
 
     uci_reset();
     dawn_metric = uci_get_dawn_metric();
