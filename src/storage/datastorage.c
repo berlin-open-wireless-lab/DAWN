@@ -164,6 +164,8 @@ struct mac_entry_s* mac_find_entry(struct dawn_mac mac)
     return ret;
 }
 
+static uint32_t beacon_refusal_count(struct dawn_mac bssid_mac, struct dawn_mac client_mac);
+
 void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
     dawnlog_debug_func("Entering...");
 
@@ -187,8 +189,18 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
                 !!(i->rrm_enabled_capa & WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE),
                 !!(i->rrm_enabled_capa & WLAN_RRM_CAPS_BEACON_REPORT_TABLE));
 
+        // A client in the MAC list is not steered, so there is no use for its reports
+        if (mac_find_entry(i->client_addr)) {
+            dawnlog_debug("Client " MACSTR ": No BEACON REQUEST due to MAC list entry\n", MAC2STR(i->client_addr.u8));
+        }
+        // A client which keeps refusing is left alone
+        else if (dawn_metric.max_beacon_refusals > 0 &&
+                 beacon_refusal_count(host_ap->bssid_addr, i->client_addr) >= (uint32_t)dawn_metric.max_beacon_refusals) {
+            dawnlog_debug("Client " MACSTR ": No BEACON REQUEST as it refused %d of them\n",
+                MAC2STR(i->client_addr.u8), dawn_metric.max_beacon_refusals);
+        }
         // Bitwise AND to check for overlap in RRM capabilities
-        if (i->rrm_enabled_capa & dawn_metric.rrm_mode_mask)
+        else if (i->rrm_enabled_capa & dawn_metric.rrm_mode_mask)
         {
             int ubus_status = ubus_send_beacon_request(i, target_ap, dawn_metric.duration, sub_id);
             if (ubus_status)
@@ -575,43 +587,49 @@ int better_ap_available(ap *kicking_ap, probe_entry *own_probe, int own_score, s
     return better_ap_found;
 }
 
-// Number of BSS transition requests each client of an AP of this DAWN instance
-// has left unanswered in a row.  A response of the client, also one that
-// rejects the request, starts the count again.  This is not kept in the client
-// entry, which is deleted by a kick and created again from the next client
-// list of hostapd if the client stayed.
-struct kick_request {
-    struct kick_request* next;
+// A count for each client of an AP of this DAWN instance.  It is not kept in
+// the client entry, which is deleted by a kick and created again from the next
+// client list of hostapd if the client stayed.
+struct client_count {
+    struct client_count* next;
     struct dawn_mac bssid_addr;
     struct dawn_mac client_addr;
     uint32_t count;
-    time_t time; // of the last request: remove_old_kick_requests()
+    time_t time; // of the last one counted: client_count_remove_old()
     bool missing; // not in the client list at the last evaluation
 };
 
-static struct kick_request* kick_request_set = NULL;
+// Number of BSS transition requests each client has left unanswered in a row.
+// A response of the client, also one that rejects the request, starts the
+// count again.
+static struct client_count* kick_request_set = NULL;
 
-static struct kick_request** kick_request_find(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+// Number of BEACON requests each client has refused in a row, or was incapable
+// of.  A report with a measurement, or one that says the BSS was not heard,
+// starts the count again.
+static struct client_count* beacon_refusal_set = NULL;
+
+static struct client_count** client_count_find(struct client_count** set, struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
     dawn_mutex_require(&client_array_mutex);
 
-    struct kick_request** i = &kick_request_set;
+    struct client_count** i = set;
     while (*i != NULL && !(mac_is_equal_bb((*i)->bssid_addr, bssid_mac) && mac_is_equal_bb((*i)->client_addr, client_mac)))
         i = &((*i)->next);
 
     return i;
 }
 
-static uint32_t kick_request_count(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
-    struct kick_request* i = *kick_request_find(bssid_mac, client_mac);
+static uint32_t client_count_get(struct client_count** set, struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    struct client_count* i = *client_count_find(set, bssid_mac, client_mac);
 
     return i ? i->count : 0;
 }
 
-static uint32_t kick_request_add(struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t request_time) {
-    struct kick_request** i = kick_request_find(bssid_mac, client_mac);
+static uint32_t client_count_add(struct client_count** set, struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t count_time) {
+    struct client_count** i = client_count_find(set, bssid_mac, client_mac);
 
     if (*i == NULL) {
-        *i = dawn_calloc(1, sizeof(struct kick_request));
+        *i = dawn_calloc(1, sizeof(struct client_count));
         if (*i == NULL)
             return 0;
 
@@ -619,36 +637,32 @@ static uint32_t kick_request_add(struct dawn_mac bssid_mac, struct dawn_mac clie
         (*i)->client_addr = client_mac;
     }
 
-    (*i)->time = request_time;
+    (*i)->time = count_time;
 
     return ++(*i)->count;
 }
 
-void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
-    struct kick_request** i = kick_request_find(bssid_mac, client_mac);
+static void client_count_forget(struct client_count** set, struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    struct client_count** i = client_count_find(set, bssid_mac, client_mac);
 
     if (*i != NULL) {
-        struct kick_request* old = *i;
+        struct client_count* old = *i;
         *i = old->next;
         dawn_free(old);
     }
 }
 
-// Forget the clients whose last request is older than the threshold, so a
-// client that did not answer is asked again after a while.  It may have been
-// asleep, or see another AP by now.
-void remove_old_kick_requests(time_t current_time, long long int threshold) {
-    dawnlog_debug_func("Entering...");
-
+// Forget the clients whose count was last added to before the threshold
+static void client_count_remove_old(struct client_count** set, time_t current_time, long long int threshold) {
     dawn_mutex_require(&client_array_mutex);
 
     if (threshold <= 0)
         return;
 
-    struct kick_request** i = &kick_request_set;
+    struct client_count** i = set;
     while (*i != NULL) {
         if ((*i)->time < current_time - threshold) {
-            struct kick_request* old = *i;
+            struct client_count* old = *i;
             *i = old->next;
             dawn_free(old);
         }
@@ -661,10 +675,10 @@ void remove_old_kick_requests(time_t current_time, long long int threshold) {
 // Forget the clients that are no longer associated to the AP.  A kick deletes
 // the client entry, and the next client list of hostapd creates it again if
 // the client stayed, so only a client that is missing twice in a row is gone.
-static void kick_request_prune(struct dawn_mac bssid_mac) {
+static void client_count_prune(struct client_count** set, struct dawn_mac bssid_mac) {
     dawn_mutex_require(&client_array_mutex);
 
-    struct kick_request** i = &kick_request_set;
+    struct client_count** i = set;
     while (*i != NULL) {
         if (mac_is_equal_bb((*i)->bssid_addr, bssid_mac)) {
             client* c = *client_find_first_bc_entry(bssid_mac, (*i)->client_addr, true);
@@ -676,7 +690,7 @@ static void kick_request_prune(struct dawn_mac bssid_mac) {
                 (*i)->missing = true;
             }
             else {
-                struct kick_request* old = *i;
+                struct client_count* old = *i;
                 *i = old->next;
                 dawn_free(old);
                 continue;
@@ -685,6 +699,49 @@ static void kick_request_prune(struct dawn_mac bssid_mac) {
 
         i = &((*i)->next);
     }
+}
+
+void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    client_count_forget(&kick_request_set, bssid_mac, client_mac);
+}
+
+// Forget the clients whose last request is older than the threshold, so a
+// client that did not answer is asked again after a while.  It may have been
+// asleep, or see another AP by now.
+void remove_old_kick_requests(time_t current_time, long long int threshold) {
+    dawnlog_debug_func("Entering...");
+
+    client_count_remove_old(&kick_request_set, current_time, threshold);
+}
+
+static uint32_t beacon_refusal_count(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    return client_count_get(&beacon_refusal_set, bssid_mac, client_mac);
+}
+
+void beacon_refusal_add(struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t refusal_time) {
+    if (dawn_metric.max_beacon_refusals <= 0)
+        return;
+
+    if (client_count_add(&beacon_refusal_set, bssid_mac, client_mac, refusal_time) == (uint32_t)dawn_metric.max_beacon_refusals) {
+        if (timeout_config.remove_beacon_refusal > 0)
+            dawnlog_always("Client " MACSTR ": BEACON request %d refused, the last one for %lld seconds unless the client reconnects\n",
+                MAC2STR(client_mac.u8), dawn_metric.max_beacon_refusals, (long long)timeout_config.remove_beacon_refusal);
+        else
+            dawnlog_always("Client " MACSTR ": BEACON request %d refused, the last one unless the client reconnects\n",
+                MAC2STR(client_mac.u8), dawn_metric.max_beacon_refusals);
+    }
+}
+
+void beacon_refusal_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac) {
+    client_count_forget(&beacon_refusal_set, bssid_mac, client_mac);
+}
+
+// Forget the clients whose last refusal is older than the threshold, so a
+// client that refused is asked again after a while
+void remove_old_beacon_refusals(time_t current_time, long long int threshold) {
+    dawnlog_debug_func("Entering...");
+
+    client_count_remove_old(&beacon_refusal_set, current_time, threshold);
 }
 
 int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
@@ -704,7 +761,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
 
     dawnlog_info("AP BSSID " MACSTR ": Looking for candidates to kick\n", MAC2STR(kicking_ap->bssid_addr.u8));
 
-    kick_request_prune(kicking_ap->bssid_addr);
+    client_count_prune(&kick_request_set, kicking_ap->bssid_addr);
+    client_count_prune(&beacon_refusal_set, kicking_ap->bssid_addr);
 
     // Seach for BSSID
     client *j = *client_find_first_bc_entry(kicking_ap->bssid_addr, dawn_mac_null, false);
@@ -816,7 +874,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         dawnlog_info("Client " MACSTR ": Don't kick due to active data transfer: RX rate %f exceeds %d limit\n", MAC2STR(j->client_addr.u8), rx_rate, dawn_metric.bandwidth_threshold);
                     }
                     else if (dawn_metric.max_kick_requests > 0 &&
-                             kick_request_count(j->bssid_addr, j->client_addr) >= (uint32_t)dawn_metric.max_kick_requests) {
+                             client_count_get(&kick_request_set, j->bssid_addr, j->client_addr) >= (uint32_t)dawn_metric.max_kick_requests) {
                         // The client does not answer.  It is not counted as kicked, so the
                         // clients after it are evaluated.
                         dawnlog_info("Client " MACSTR ": Don't kick as it left %d requests unanswered\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests);
@@ -840,7 +898,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         // j is deleted by a successful 802.11v kick, so count the request first.
                         // The time of the client entry is that of the last client list.
                         if (dawn_metric.max_kick_requests > 0 &&
-                            kick_request_add(j->bssid_addr, j->client_addr, j->time) == (uint32_t)dawn_metric.max_kick_requests) {
+                            client_count_add(&kick_request_set, j->bssid_addr, j->client_addr, j->time) == (uint32_t)dawn_metric.max_kick_requests) {
                             if (timeout_config.remove_kick_request > 0)
                                 dawnlog_always("Client " MACSTR ": Request %d without an answer, the last one for %lld seconds unless the client answers or reconnects\n", MAC2STR(j->client_addr.u8), dawn_metric.max_kick_requests, (long long)timeout_config.remove_kick_request);
                             else

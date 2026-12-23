@@ -654,6 +654,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.deny_assoc_reason = 17;
                     dawn_metric.min_number_to_kick = 3;
                     dawn_metric.max_kick_requests = 3;
+                    dawn_metric.max_beacon_refusals = 3;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -696,6 +697,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
+                else if (!strncmp(fn, "max_beacon_refusals=", 20)) load_int(&dawn_metric.max_beacon_refusals, fn + 20);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
@@ -985,6 +987,38 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 dawn_mutex_unlock(&client_array_mutex);
             }
         }
+        else if (strcmp(*argv, "beacon_refusal") == 0 || strcmp(*argv, "beacon_refusal_forget") == 0)
+        {
+            // beacon_refusal <bssid> <client>: the client refused a BEACON request, or is incapable
+            // beacon_refusal_forget <bssid> <client>: as on a report which is no refusal, a deauth or (re)association
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                struct dawn_mac client_mac;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                hwaddr_aton(argv[2], client_mac.u8);
+
+                dawn_mutex_lock(&client_array_mutex);
+                if (strcmp(*argv, "beacon_refusal") == 0)
+                    beacon_refusal_add(bssid_mac, client_mac, faketime);
+                else
+                    beacon_refusal_forget(bssid_mac, client_mac);
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
+        else if (strcmp(*argv, "remove_old_beacon_refusals") == 0)
+        {
+            // remove_old_beacon_refusals <threshold>: as the daemon does with remove_beacon_refusal
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                dawn_mutex_lock(&client_array_mutex);
+                remove_old_beacon_refusals(faketime, atol(argv[1]));
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
         else if (strcmp(*argv, "better_ap_available") == 0)
         {
             args_required = 5;
@@ -1174,6 +1208,33 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 int channel = atoi(argv[2]);
                 printf("freq_from_op_class(%d, %d) = %d\n", op_class, channel,
                        freq_from_op_class(op_class, channel));
+            }
+        }
+        else if (strcmp(*argv, "beacon_report_kind") == 0)
+        {
+            // beacon_report_kind <rep-mode> <bssid | none> <expected>: what a Beacon report says
+            args_required = 4;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid;
+                bool has_report = strcmp(argv[2], "none") != 0;
+
+                if (has_report)
+                    hwaddr_aton(argv[2], bssid.u8);
+
+                static const char* const kinds[] = {
+                    [BEACON_REPORT_MEASUREMENT] = "measurement",
+                    [BEACON_REPORT_NOT_HEARD] = "not_heard",
+                    [BEACON_REPORT_LATE] = "late",
+                    [BEACON_REPORT_INCAPABLE] = "incapable",
+                    [BEACON_REPORT_REFUSED] = "refused",
+                };
+                const char* kind = kinds[beacon_report_kind(atoi(argv[1]), has_report ? bssid.u8 : NULL)];
+
+                printf("beacon_report_kind(%s, %s) = %s (expected %s) %s\n", argv[1], argv[2], kind, argv[3],
+                       strcmp(kind, argv[3]) == 0 ? "PASS" : "FAIL");
+                if (strcmp(kind, argv[3]) != 0)
+                    ret = -1;
             }
         }
         else if (strcmp(*argv, "test_null_guards") == 0)

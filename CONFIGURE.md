@@ -163,6 +163,7 @@ grep 'CONFIG-G:' `find . -type f -name "*.[ch]"`| sed 's/^.*CONFIG-.: *\(.*\)$/|
 |eval_probe_req|Control whether PROBE frames are evaluated for rejection|[0 = No evaluation]; 1 = Evaluated. See Note 1.|
 |kicking|Method to select clients to move to better AP|0 = Disabled; 1 = RSSI Comparison; 2 = Absolute RSSI; [3 = Both]. See note 1.|
 |kicking_threshold|Minimum score difference to consider kicking to alternate AP|[20]|
+|max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit|
 |max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit|
 |max_station_diff|Number of connected stations to consider "better" for use_station_count|[1]|
 |min_number_to_kick|Number of consecutive times a client should be evaluated as ready to kick before actually doing it|[3]|
@@ -281,6 +282,7 @@ grep 'CONFIG-T:' `find . -type f -name "*.[ch]"`|sed 's/^.*CONFIG-.: *\(.*\)$/|\
 |---------|-------|-----|
 |con_timeout|Timespan until a connection is seen as disconnected|[60]|
 |remove_ap|Timer to remove expired AP entries from core data set|[460]|
+|remove_beacon_refusal|Time after which the BEACON requests a client refused are forgotten, and it is asked again (see max_beacon_refusals)|[3600]; 0 = Never|
 |remove_client|Timer to remove expired client entries from core data set|[15]|
 |remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never|
 |remove_probe|Timer to remove expired PROBE and BEACON entries from core data set|[30]|

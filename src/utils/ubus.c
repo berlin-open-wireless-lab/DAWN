@@ -218,7 +218,7 @@ bool subscriber_to_interface(const char *ifname);
 
 bool subscribe(struct ubus_context *ctx_local, struct hostapd_sock_entry *hostapd_entry);
 
-static probe_entry* parse_to_beacon_rep(struct blob_attr *msg);
+static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_report_kind *kind, struct dawn_mac *client_addr);
 
 void ubus_set_nr();
 
@@ -274,7 +274,8 @@ int parse_to_client_req(struct blob_attr *msg, client_req_entry *client_req) {
     return 0;
 }
 
-static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
+// Also says what the report is, and from which client if it has a valid address
+static probe_entry* parse_to_beacon_rep(struct blob_attr *msg, enum beacon_report_kind *kind_ret, struct dawn_mac *client_addr) {
     probe_entry* beacon_rep = NULL;
     struct blob_attr *tb[__BEACON_REP_MAX];
     struct dawn_mac msg_bssid;
@@ -284,19 +285,34 @@ static probe_entry* parse_to_beacon_rep(struct blob_attr *msg) {
 
     blobmsg_parse(beacon_rep_policy, __BEACON_REP_MAX, tb, blob_data(msg), blob_len(msg));
 
-    if (tb[BEACON_REP_ADDR] && !tb[BEACON_REP_RCPI] && !tb[BEACON_REP_RSNI] && !tb[BEACON_REP_CHANNEL])
+    enum beacon_report_kind kind = BEACON_REPORT_MEASUREMENT;
+
+    if (!tb[BEACON_REP_ADDR] || hwaddr_aton(blobmsg_data(tb[BEACON_REP_ADDR]), client_addr->u8))
+        *client_addr = dawn_mac_null;
+
+    if (tb[BEACON_REP_ADDR])
     {
+        int mode = tb[BEACON_REP_REP_MODE] ? blobmsg_get_u16(tb[BEACON_REP_REP_MODE]) : 0;
+
         /* hostapd passes on a report which has no Measurement Report
          * field. The Measurement Report Mode says why there is none.
          * The bssid is no test for it: hostapd_notify() adds that of
          * the BSS which received the report. */
-        int mode = tb[BEACON_REP_REP_MODE] ? blobmsg_get_u16(tb[BEACON_REP_REP_MODE]) : 0;
+        if (!tb[BEACON_REP_RCPI] && !tb[BEACON_REP_RSNI] && !tb[BEACON_REP_CHANNEL])
+            kind = beacon_report_kind(mode, NULL);
+        /* With a Measurement Report field the first bssid is the one in
+         * that field. A client which refuses, or did not hear the BSS,
+         * may send the field with nothing in it. */
+        else if (tb[BEACON_REP_BSSID] && !hwaddr_aton(blobmsg_data(tb[BEACON_REP_BSSID]), msg_bssid.u8))
+            kind = beacon_report_kind(mode, msg_bssid.u8);
+    }
 
+    *kind_ret = kind;
+
+    if (kind != BEACON_REPORT_MEASUREMENT)
+    {
         dawnlog_debug("BEACON report from %s: %s\n", (char *) blobmsg_data(tb[BEACON_REP_ADDR]),
-                      (mode & 0x04) ? "measurement refused" :
-                      (mode & 0x02) ? "client incapable of the measurement" :
-                      (mode & 0x01) ? "request arrived too late" :
-                      "BSS not heard");
+                      beacon_report_kind_str(kind));
     }
     else if (!tb[BEACON_REP_BSSID] ||
         !tb[BEACON_REP_ADDR] ||
@@ -451,6 +467,7 @@ static int handle_assoc_req(struct blob_attr *msg) {
         // A client that (re)associates may be asked to move again
         dawn_mutex_lock(&client_array_mutex);
         kick_request_forget(assoc_req->bssid_addr, assoc_req->client_addr);
+        beacon_refusal_forget(assoc_req->bssid_addr, assoc_req->client_addr);
         dawn_mutex_unlock(&client_array_mutex);
 
         if (dawn_metric.eval_assoc_req <= 0) {
@@ -601,11 +618,29 @@ static int handle_probe_req(struct blob_attr* msg) {
     return ret;
 }
 
-static int handle_beacon_rep(struct blob_attr *msg) {
+// bssid_addr is the BSS of this DAWN instance which received the report
+static int handle_beacon_rep(struct blob_attr *msg, struct dawn_mac bssid_addr) {
     dawnlog_debug_func("Entering...");
     int ret = UBUS_STATUS_INVALID_ARGUMENT;
+    enum beacon_report_kind kind;
+    struct dawn_mac client_addr;
 
-    probe_entry* entry = parse_to_beacon_rep(msg);
+    probe_entry* entry = parse_to_beacon_rep(msg, &kind, &client_addr);
+
+    if (!mac_is_equal_bb(client_addr, dawn_mac_null))
+    {
+        dawn_mutex_lock(&client_array_mutex);
+
+        // A client which refuses the measurement, or is incapable of it, will
+        // say the same to the next request.  One which measured is asked again,
+        // also when it heard nothing.  A late request says nothing either way.
+        if (kind == BEACON_REPORT_REFUSED || kind == BEACON_REPORT_INCAPABLE)
+            beacon_refusal_add(bssid_addr, client_addr, time(0));
+        else if (kind == BEACON_REPORT_NOT_HEARD || entry != NULL)
+            beacon_refusal_forget(bssid_addr, client_addr);
+
+        dawn_mutex_unlock(&client_array_mutex);
+    }
 
     if (entry)
     {
@@ -744,7 +779,7 @@ static int hostapd_notify(struct ubus_context* ctx_local, struct ubus_object* ob
         send_blob_attr_via_network(b.head, "deauth");
         ret = handle_deauth_req(b.head);
     } else if (strncmp(method, "beacon-report", 12) == 0) {
-        ret = handle_beacon_rep(b.head);
+        ret = handle_beacon_rep(b.head, entry->bssid_addr);
     } else if (strcmp(method, "bss-transition-response") == 0) {
         ret = handle_bss_transition_response(b.head);
     }
@@ -1892,6 +1927,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "deny_assoc_reason", dawn_metric.deny_assoc_reason);
     blobmsg_add_u32(&b, "min_number_to_kick", dawn_metric.min_number_to_kick);
     blobmsg_add_u32(&b, "max_kick_requests", dawn_metric.max_kick_requests);
+    blobmsg_add_u32(&b, "max_beacon_refusals", dawn_metric.max_beacon_refusals);
     blobmsg_add_u32(&b, "chan_util_avg_period", dawn_metric.chan_util_avg_period);
     blobmsg_add_u32(&b, "set_hostapd_nr", dawn_metric.set_hostapd_nr);
     blobmsg_add_u32(&b, "disassoc_nr_length", dawn_metric.disassoc_nr_length);
@@ -1937,6 +1973,7 @@ int uci_send_via_network()
     blobmsg_add_u32(&b, "update_beacon_reports", timeout_config.update_beacon_reports);
     blobmsg_add_u32(&b, "con_timeout", timeout_config.con_timeout);
     blobmsg_add_u32(&b, "remove_kick_request", timeout_config.remove_kick_request);
+    blobmsg_add_u32(&b, "remove_beacon_refusal", timeout_config.remove_beacon_refusal);
     blobmsg_close_table(&b, times);
 
     send_blob_attr_via_network(b.head, "uci");
@@ -2350,6 +2387,7 @@ void remove_client_array_cb(struct uloop_timeout* t) {
     dawn_mutex_lock(&client_array_mutex);
     remove_old_client_entries(time(0), timeout_config.remove_client);
     remove_old_kick_requests(time(0), timeout_config.remove_kick_request);
+    remove_old_beacon_refusals(time(0), timeout_config.remove_beacon_refusal);
     dawn_mutex_unlock(&client_array_mutex);
 
     uloop_timeout_set(&client_timeout, timeout_config.remove_client * 1000);

@@ -80,6 +80,7 @@ struct probe_metric_s {
     int deny_assoc_reason;
     int min_number_to_kick; // kick_clients()
     int max_kick_requests; // kick_clients()
+    int max_beacon_refusals; // send_beacon_requests()
     int chan_util_avg_period;
     int set_hostapd_nr;
     int disassoc_nr_length; // FIXME: Is there a standard for how many?  Use 6 as default to suit iOS.
@@ -123,6 +124,7 @@ struct time_config_s {
     time_t update_beacon_reports; // Request BEACON from capable clients
     time_t con_timeout; // Check for connection timeouts.
     time_t remove_kick_request; // Forget the BSS transition requests a client left unanswered
+    time_t remove_beacon_refusal; // Forget the BEACON requests a client refused
 };
 
 struct local_config_s {
@@ -358,6 +360,18 @@ void kick_request_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac);
 
 // ... and when the last of them is older than the threshold, unless that is 0
 void remove_old_kick_requests(time_t current_time, long long int threshold);
+
+// A client refused a BEACON request, or is incapable of the measurement:
+// count it.  Once it has refused max_beacon_refusals of them in a row it gets
+// no more...
+void beacon_refusal_add(struct dawn_mac bssid_mac, struct dawn_mac client_mac, time_t refusal_time);
+
+// ... until it sends a report which is no refusal, deauthenticates or
+// (re)associates ...
+void beacon_refusal_forget(struct dawn_mac bssid_mac, struct dawn_mac client_mac);
+
+// ... or its last refusal is older than the threshold, unless that is 0
+void remove_old_beacon_refusals(time_t current_time, long long int threshold);
 
 client** client_find_first_bc_entry(struct dawn_mac bssid_mac, struct dawn_mac client_mac, int do_client);
 
