@@ -1202,6 +1202,33 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                        freq_from_op_class(op_class, channel));
             }
         }
+        else if (strcmp(*argv, "beacon_report_kind") == 0)
+        {
+            // beacon_report_kind <rep-mode> <bssid | none> <expected>: what a Beacon report says
+            args_required = 4;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid;
+                bool has_report = strcmp(argv[2], "none") != 0;
+
+                if (has_report)
+                    hwaddr_aton(argv[2], bssid.u8);
+
+                static const char* const kinds[] = {
+                    [BEACON_REPORT_MEASUREMENT] = "measurement",
+                    [BEACON_REPORT_NOT_HEARD] = "not_heard",
+                    [BEACON_REPORT_LATE] = "late",
+                    [BEACON_REPORT_INCAPABLE] = "incapable",
+                    [BEACON_REPORT_REFUSED] = "refused",
+                };
+                const char* kind = kinds[beacon_report_kind(atoi(argv[1]), has_report ? bssid.u8 : NULL)];
+
+                printf("beacon_report_kind(%s, %s) = %s (expected %s) %s\n", argv[1], argv[2], kind, argv[3],
+                       strcmp(kind, argv[3]) == 0 ? "PASS" : "FAIL");
+                if (strcmp(kind, argv[3]) != 0)
+                    ret = -1;
+            }
+        }
         else if (strcmp(*argv, "test_null_guards") == 0)
         {
             args_required = 1;

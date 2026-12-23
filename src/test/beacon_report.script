@@ -1,0 +1,21 @@
+# What a Beacon report says: beacon_report_kind <rep-mode> <bssid | none> <expected>
+
+# A measurement of a BSS
+beacon_report_kind 0 11:11:11:00:00:02 measurement
+
+# No Measurement Report field: the Measurement Report Mode says why
+beacon_report_kind 4 none refused
+beacon_report_kind 2 none incapable
+beacon_report_kind 1 none late
+beacon_report_kind 0 none not_heard
+
+# A Measurement Report field which is all zero, as a Pixel 5 sends it when it
+# refuses, and when it did not hear the BSS
+beacon_report_kind 4 00:00:00:00:00:00 refused
+beacon_report_kind 0 00:00:00:00:00:00 not_heard
+
+# The Measurement Report Mode counts, whatever the field has
+beacon_report_kind 4 11:11:11:00:00:02 refused
+beacon_report_kind 2 11:11:11:00:00:02 incapable
+beacon_report_kind 1 11:11:11:00:00:02 late
+beacon_report_kind 6 none refused

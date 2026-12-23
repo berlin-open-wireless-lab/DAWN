@@ -10,6 +10,11 @@
 #define WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE BIT(5)
 #define WLAN_RRM_CAPS_BEACON_REPORT_TABLE BIT(6)
 
+// Measurement Report Mode field of a Measurement Report element
+#define WLAN_MEASUREMENT_REPORT_MODE_LATE BIT(0)
+#define WLAN_MEASUREMENT_REPORT_MODE_INCAPABLE BIT(1)
+#define WLAN_MEASUREMENT_REPORT_MODE_REFUSED BIT(2)
+
 #define DEFAULT_RRM_MODE_ORDER "pat"
 #define RRM_MODE_COUNT 3
 
@@ -48,5 +53,29 @@ int rcpi_to_rssi(int rcpi);
  * @return
  */
 int parse_rrm_mode(int* rrm_mode_order, const char* mode_string);
+
+// What a Beacon report says
+enum beacon_report_kind {
+    BEACON_REPORT_MEASUREMENT, // of the BSS it names
+    BEACON_REPORT_NOT_HEARD, // the client did measure, and heard no BSS
+    BEACON_REPORT_LATE,
+    BEACON_REPORT_INCAPABLE,
+    BEACON_REPORT_REFUSED,
+};
+
+/**
+ * Tell a Beacon report with a measurement from one without.
+ * @param rep_mode the Measurement Report Mode
+ * @param bssid the BSSID in the Measurement Report field, NULL if the report has no such field
+ * @return
+ */
+enum beacon_report_kind beacon_report_kind(int rep_mode, const uint8_t* bssid);
+
+/**
+ * Describe a Beacon report which has no measurement, for the log.
+ * @param kind
+ * @return
+ */
+const char* beacon_report_kind_str(enum beacon_report_kind kind);
 
 #endif //DAWN_IEEE80211_UTILS_H

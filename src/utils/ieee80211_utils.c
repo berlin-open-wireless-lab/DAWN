@@ -1,3 +1,4 @@
+#include <string.h>
 #include "ieee80211_utils.h"
 
 double iee80211_calculate_bitrate(uint8_t supp_rate_val) {
@@ -58,4 +59,39 @@ int parse_rrm_mode(int* rrm_mode_order, const char* mode_string) {
     }
 
     return mask;
+}
+
+enum beacon_report_kind beacon_report_kind(int rep_mode, const uint8_t* bssid) {
+    if (rep_mode & WLAN_MEASUREMENT_REPORT_MODE_REFUSED)
+        return BEACON_REPORT_REFUSED;
+
+    if (rep_mode & WLAN_MEASUREMENT_REPORT_MODE_INCAPABLE)
+        return BEACON_REPORT_INCAPABLE;
+
+    if (rep_mode & WLAN_MEASUREMENT_REPORT_MODE_LATE)
+        return BEACON_REPORT_LATE;
+
+    // Some clients send a Measurement Report field which is all zero for a
+    // BSS they did not hear, where others send none
+    static const uint8_t null_bssid[6] = {0};
+    if (bssid == NULL || memcmp(bssid, null_bssid, sizeof(null_bssid)) == 0)
+        return BEACON_REPORT_NOT_HEARD;
+
+    return BEACON_REPORT_MEASUREMENT;
+}
+
+const char* beacon_report_kind_str(enum beacon_report_kind kind) {
+    switch (kind)
+    {
+    case BEACON_REPORT_REFUSED:
+        return "measurement refused";
+    case BEACON_REPORT_INCAPABLE:
+        return "client incapable of the measurement";
+    case BEACON_REPORT_LATE:
+        return "request arrived too late";
+    case BEACON_REPORT_NOT_HEARD:
+        return "BSS not heard";
+    default:
+        return "measurement";
+    }
 }
