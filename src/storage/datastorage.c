@@ -914,7 +914,7 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         //del_client_interface(id, client_array[j].client_addr, NO_MORE_STAS, 1, 1000);
                         if (kick_type == 1)
                         {
-                            int sync_kick = wnm_disassoc_imminent(id, j->client_addr, kick_nr_list, own_score + dawn_metric.kicking_threshold, dawn_metric.duration);
+                            int sync_kick = bss_transition_request(id, j->client_addr, kick_nr_list, own_score + dawn_metric.kicking_threshold);
 
                             if (!sync_kick)
                             {
@@ -928,7 +928,8 @@ int kick_clients(struct dawn_mac bssid_mac, uint32_t id) {
                         }
                         else if (kick_type == 2)
                         {
-                            bss_transition_request(id, j->client_addr, kick_nr_list, dawn_metric.duration);
+                            // No score threshold
+                            bss_transition_request(id, j->client_addr, kick_nr_list, INT_MIN);
 
                             // As after the 802.11v kick, which deletes the entry: a client
                             // that stays has to be found again min_number_to_kick times
