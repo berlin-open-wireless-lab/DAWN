@@ -187,8 +187,12 @@ void send_beacon_requests(ap* target_ap, ap* host_ap, int sub_id) {
                 !!(i->rrm_enabled_capa & WLAN_RRM_CAPS_BEACON_REPORT_ACTIVE),
                 !!(i->rrm_enabled_capa & WLAN_RRM_CAPS_BEACON_REPORT_TABLE));
 
+        // A client in the MAC list is not steered, so there is no use for its reports
+        if (mac_find_entry(i->client_addr)) {
+            dawnlog_debug("Client " MACSTR ": No BEACON REQUEST due to MAC list entry\n", MAC2STR(i->client_addr.u8));
+        }
         // Bitwise AND to check for overlap in RRM capabilities
-        if (i->rrm_enabled_capa & dawn_metric.rrm_mode_mask)
+        else if (i->rrm_enabled_capa & dawn_metric.rrm_mode_mask)
         {
             int ubus_status = ubus_send_beacon_request(i, target_ap, dawn_metric.duration, sub_id);
             if (ubus_status)
