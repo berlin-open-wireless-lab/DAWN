@@ -81,6 +81,7 @@ struct time_config_s uci_get_time_config() {
         .update_beacon_reports = 20,
         .con_timeout = 60,
         .remove_kick_request = 3600,
+        .remove_beacon_refusal = 3600,
     };
 
     dawnlog_debug_func("Entering...");
@@ -111,6 +112,8 @@ struct time_config_s uci_get_time_config() {
             DAWN_SET_CONFIG_TIME(ret, s, con_timeout);
             //CONFIG-T: remove_kick_request|Time after which the BSS transition requests a client left unanswered are forgotten, and it is asked again (see max_kick_requests)|[3600]; 0 = Never
             DAWN_SET_CONFIG_TIME(ret, s, remove_kick_request);
+            //CONFIG-T: remove_beacon_refusal|Time after which the BEACON requests a client refused are forgotten, and it is asked again (see max_beacon_refusals)|[3600]; 0 = Never
+            DAWN_SET_CONFIG_TIME(ret, s, remove_beacon_refusal);
             return ret;
         }
     }
@@ -266,6 +269,8 @@ struct probe_metric_s uci_get_dawn_metric() {
         .min_number_to_kick = 3,
         // CONFIG-G: max_kick_requests|Number of BSS transition requests a client may leave unanswered before it is left alone until it reconnects, or for remove_kick_request|[3]; 0 = No limit
         .max_kick_requests = 3,
+        // CONFIG-G: max_beacon_refusals|Number of BEACON requests in a row a client may refuse before it is no longer asked until it reconnects, or for remove_beacon_refusal|[3]; 0 = No limit
+        .max_beacon_refusals = 3,
         // CONFIG-G: set_hostapd_nr|Method used to set Neighbor Report on AP|[0 = Disabled]; 1 = "Static" based on all APs in network (plus set from configuration); 2 = "Dynamic" based on next nearest AP seen by current clients
         .set_hostapd_nr = 0,
         // CONFIG-G: disassoc_nr_length|Number of entries to include in a 802.11v DISASSOCIATE Neighbor Report|[6] (Documented for use by iOS)
@@ -347,6 +352,7 @@ struct probe_metric_s uci_get_dawn_metric() {
         DAWN_SET_CONFIG_INT(ret, global_s, eval_probe_req);
         DAWN_SET_CONFIG_INT(ret, global_s, min_number_to_kick);
         DAWN_SET_CONFIG_INT(ret, global_s, max_kick_requests);
+        DAWN_SET_CONFIG_INT(ret, global_s, max_beacon_refusals);
         DAWN_SET_CONFIG_INT(ret, global_s, set_hostapd_nr);
         DAWN_SET_CONFIG_INT(ret, global_s, disassoc_nr_length);
         DAWN_SET_CONFIG_INT(ret, global_s, max_station_diff);

@@ -686,6 +686,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                     dawn_metric.deny_assoc_reason = 17;
                     dawn_metric.min_number_to_kick = 3;
                     dawn_metric.max_kick_requests = 3;
+                    dawn_metric.max_beacon_refusals = 3;
                     dawn_metric.chan_util_avg_period = 3;
                     dawn_metric.set_hostapd_nr = 1;
                     dawn_metric.disassoc_nr_length = 6;
@@ -725,6 +726,7 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
                 else if (!strncmp(fn, "deny_assoc_reason=", 18)) load_int(&dawn_metric.deny_assoc_reason, fn + 18);
                 else if (!strncmp(fn, "min_number_to_kick=", 19)) load_int(&dawn_metric.min_number_to_kick, fn + 19);
                 else if (!strncmp(fn, "max_kick_requests=", 18)) load_int(&dawn_metric.max_kick_requests, fn + 18);
+                else if (!strncmp(fn, "max_beacon_refusals=", 20)) load_int(&dawn_metric.max_beacon_refusals, fn + 20);
                 else if (!strncmp(fn, "btm_ignore=", 11)) load_int(&btm_ignore, fn + 11);
                 else if (!strncmp(fn, "btm_answer=", 11)) load_int(&btm_answer, fn + 11);
                 else if (!strncmp(fn, "chan_util_avg_period=", 21)) load_int(&dawn_metric.chan_util_avg_period, fn + 21);
@@ -1008,6 +1010,38 @@ static int consume_actions(int argc, char* argv[], int harness_verbosity)
 
                 dawn_mutex_lock(&client_array_mutex);
                 kick_request_forget(bssid_mac, client_mac);
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
+        else if (strcmp(*argv, "beacon_refusal") == 0 || strcmp(*argv, "beacon_refusal_forget") == 0)
+        {
+            // beacon_refusal <bssid> <client>: the client refused a BEACON request, or is incapable
+            // beacon_refusal_forget <bssid> <client>: as on a report which is no refusal, a deauth or (re)association
+            args_required = 3;
+            if (curr_arg + args_required <= argc)
+            {
+                struct dawn_mac bssid_mac;
+                struct dawn_mac client_mac;
+
+                hwaddr_aton(argv[1], bssid_mac.u8);
+                hwaddr_aton(argv[2], client_mac.u8);
+
+                dawn_mutex_lock(&client_array_mutex);
+                if (strcmp(*argv, "beacon_refusal") == 0)
+                    beacon_refusal_add(bssid_mac, client_mac, faketime);
+                else
+                    beacon_refusal_forget(bssid_mac, client_mac);
+                dawn_mutex_unlock(&client_array_mutex);
+            }
+        }
+        else if (strcmp(*argv, "remove_old_beacon_refusals") == 0)
+        {
+            // remove_old_beacon_refusals <threshold>: as the daemon does with remove_beacon_refusal
+            args_required = 2;
+            if (curr_arg + args_required <= argc)
+            {
+                dawn_mutex_lock(&client_array_mutex);
+                remove_old_beacon_refusals(faketime, atol(argv[1]));
                 dawn_mutex_unlock(&client_array_mutex);
             }
         }
